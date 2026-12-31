@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>《纸间微光》· 立体折纸童话书</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --page: #efe5d0;
+    --page-hi: #f8f2e4;
+    --ink: #32261d;
+    --ink-soft: #665648;
+    --ink-mute: #8d7d6c;
+    --rule: rgba(50, 38, 29, 0.30);
+    --rule-faint: rgba(50, 38, 29, 0.14);
+    --warm: #bf5438;
+    --warm-deep: #963c24;
+    --gold: #b88a3b;
+    --moss: #3e6453;
+    --moss-soft: #dce8df;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #3b2a1e;
+    color: var(--ink);
+    font-family: "Songti SC", "Noto Serif SC", Georgia, "PingFang SC", serif;
+  }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  canvas.hover-link { cursor: pointer !important; }
+  .hidden { display: none !important; }
+
+  .paper-sheet {
+    background: var(--page);
+    background-image:
+      radial-gradient(circle at 18% 22%, rgba(255,250,240,0.48), transparent 55%),
+      radial-gradient(circle at 82% 76%, rgba(176,146,106,0.16), transparent 58%);
+    border: 1.5px solid var(--rule);
+    box-shadow:
+      inset 0 0 0 3px var(--page),
+      inset 0 0 0 4px var(--rule-faint),
+      0 12px 28px rgba(24, 30, 34, 0.32),
+      0 2px 5px rgba(24, 30, 34, 0.20);
+    border-radius: 3px;
+  }
+
+  /* ---- 1. 合书态 / 目录态 底部轻量纸签（绝不遮挡 3D 精装书本体与 3D 目录页） ---- */
+  .edge-prompt {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    padding: 10px 18px; z-index: 15;
+    display: flex; align-items: center; gap: 16px;
+    font-family: "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transition: opacity 320ms ease, transform 320ms ease;
+  }
+  .edge-prompt.sleeping { opacity: 0; transform: translateX(-50%) translateY(14px); pointer-events: none; }
+  .edge-title {
+    font-family: "Songti SC", "Noto Serif SC", serif;
+    font-size: 15px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink);
+  }
+  .edge-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
+
+  /* ---- 2. 第一章扉页（翻过目录页后短暂浮现的优雅章题） ---- */
+  .book-overlay {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+    pointer-events: none;
+    opacity: 0; transition: opacity 380ms ease;
+  }
+  .book-overlay.visible { opacity: 1; pointer-events: auto; }
+
+  .chapter-card {
+    padding: 36px 52px 32px;
+    text-align: center;
+    max-width: min(500px, calc(100vw - 40px));
+    cursor: pointer;
+    transform: translateY(8px);
+    transition: transform 380ms ease;
+  }
+  .book-overlay.visible .chapter-card { transform: translateY(0); }
+  .chapter-vol { font-size: 12px; letter-spacing: 0.28em; color: var(--warm); font-weight: 700; }
+  .chapter-rule { width: 56px; height: 1px; background: rgba(184,138,59,0.65); margin: 14px auto; }
+  .chapter-name { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink); }
+  .chapter-quote { margin: 14px 0 22px; font-size: 13.5px; line-height: 1.85; color: var(--ink-soft); }
+  .chapter-enter-hint { font-family: "PingFang SC", sans-serif; font-size: 11.5px; letter-spacing: 0.12em; color: var(--ink-mute); }
+
+  /* ---- 3. 章节内顶部书签与工具栏 ---- */
+  .top-strip {
+    position: fixed; top: 14px; left: 16px; right: 16px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    pointer-events: none; z-index: 10;
+    transition: opacity 360ms ease, transform 360ms ease;
+  }
+  .top-strip > * { pointer-events: auto; }
+  .ui-sleeping { opacity: 0; transform: translateY(-10px); pointer-events: none !important; }
+  .ui-sleeping * { pointer-events: none !important; }
+
+  .story-slip { padding: 10px 14px 11px; max-width: 356px; }
+  .kicker { font-size: 11px; letter-spacing: 0.14em; color: var(--warm); font-weight: 700; }
+  .story-title { margin: 2px 0 4px; font-size: 16px; font-weight: 700; letter-spacing: 0.05em; }
+  .story-line {
+    margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--ink-soft);
+    font-family: "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  .goal-tags {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;
+    font-family: "PingFang SC", sans-serif; font-size: 11px;
+  }
+  .goal-pill {
+    padding: 2px 9px; background: var(--page-hi);
+    border: 1px solid var(--rule); color: var(--ink-soft);
+    border-radius: 2px; transition: all 220ms ease;
+  }
+  .goal-pill.done {
+    background: var(--moss-soft); border-color: rgba(62, 100, 83, 0.5);
+    color: var(--moss); font-weight: 700;
+  }
+
+  .top-tools { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .paper-btn {
+    padding: 7px 12px; font-size: 12px; font-weight: 600; color: var(--ink);
+    cursor: pointer; font-family: "PingFang SC", sans-serif;
+    transition: transform 140ms ease, background-color 140ms ease;
+  }
+  .paper-btn:hover { background-color: var(--page-hi); transform: translateY(-1px); }
+  .paper-btn.accent {
+    background: var(--warm); color: #fbf4e4; border-color: #6b2917;
+  }
+  .paper-btn.accent:hover { background: var(--warm-deep); }
+  .swatch-btn.depleted { opacity: 0.42; cursor: not-allowed; }
+
+  /* 翻往下一章的书页折角书签 */
+  .next-page-tab {
+    position: fixed; right: 18px; bottom: 132px; z-index: 12;
+    padding: 10px 16px; cursor: pointer;
+    font-family: "PingFang SC", sans-serif; font-size: 13px; font-weight: 700;
+    background: var(--warm); color: #fbf4e4;
+    border: 1.5px solid #6b2917; border-radius: 3px;
+    box-shadow: 0 10px 24px rgba(45, 20, 10, 0.34);
+    transition: transform 180ms ease, background-color 180ms ease, opacity 280ms ease;
+  }
+  .next-page-tab:hover { background: var(--warm-deep); transform: translateX(3px); }
+
+  /* ---- 4. 极简底部折纸托盘 ---- */
+  .fold-tray {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    width: min(940px, calc(100vw - 24px));
+    padding: 9px 14px 11px;
+    z-index: 10;
+    font-family: "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transition: opacity 360ms ease, transform 360ms ease;
+  }
+  .fold-tray.ui-sleeping { transform: translateX(-50%) translateY(18px); }
+
+  .guide-strip {
+    font-size: 12px; color: var(--ink);
+    border-bottom: 1px dashed var(--rule-faint);
+    padding: 0 2px 7px; margin-bottom: 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .guide-main { font-weight: 600; color: var(--warm-deep); }
+  .guide-cam { font-size: 10.5px; color: var(--ink-mute); }
+
+  .tray-row {
+    display: grid; grid-template-columns: 0.92fr 1.15fr 1.48fr auto; align-items: end; gap: 10px;
+  }
+  @media (max-width: 900px) { .tray-row { grid-template-columns: 1fr; } }
+  .tray-group { display: flex; flex-direction: column; gap: 5px; }
+  .group-label {
+    font-size: 11px; color: var(--ink-soft); font-weight: 600;
+    display: flex; justify-content: space-between; gap: 6px;
+  }
+  .btn-row { display: flex; gap: 5px; flex-wrap: nowrap; }
+  @media (max-width: 900px) { .btn-row { flex-wrap: wrap; } }
+
+  .spot-btn, .form-btn {
+    border: 1.5px solid var(--rule); background: var(--page-hi);
+    padding: 6px 7px; border-radius: 2px; cursor: pointer;
+    text-align: center; color: var(--ink); flex: 1 1 0;
+    box-shadow: 0 1px 3px rgba(34, 24, 16, 0.10);
+    transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+    position: relative;
+  }
+  .spot-btn:hover, .form-btn:hover { transform: translateY(-1px); border-color: rgba(150,60,36,0.55); }
+  .spot-btn.selected, .form-btn.selected {
+    border-color: var(--warm-deep); background: #f8e5d0; color: var(--warm-deep);
+    box-shadow: 0 0 0 1.5px rgba(191,84,56,0.28), 0 3px 6px rgba(34,24,16,0.14);
+  }
+  .spot-btn.occupied::after {
+    content: ""; position: absolute; top: 4px; right: 4px;
+    width: 6px; height: 6px; border-radius: 50%; background: var(--moss);
+  }
+  .fb-title { font-size: 11.5px; font-weight: 700; display: block; white-space: nowrap; }
+  .fb-sub { font-size: 10px; color: var(--ink-mute); display: block; margin-top: 1px; white-space: nowrap; }
+  .form-btn.selected .fb-sub, .spot-btn.selected .fb-sub { color: var(--warm-deep); opacity: 0.85; }
+
+  .swatch-btn {
+    border: 1.5px solid rgba(50, 38, 29, 0.42);
+    box-shadow: inset 0 1.5px 0 rgba(255, 250, 238, 0.6), 0 1px 3px rgba(34, 24, 16, 0.14);
+    padding: 6px 6px; border-radius: 2px; cursor: pointer;
+    text-align: center; color: var(--ink); flex: 1 1 0;
+    transition: transform 140ms ease, box-shadow 140ms ease;
+  }
+  .swatch-btn:hover { transform: translateY(-2px); }
+  .swatch-btn.selected {
+    transform: translateY(-3px); border-color: var(--warm-deep);
+    box-shadow: inset 0 1.5px 0 rgba(255,250,238,0.85), 0 0 0 2px rgba(191,84,56,0.38), 0 5px 9px rgba(34,24,16,0.20);
+  }
+  .swatch-red   { background: #e8b8ad; }
+  .swatch-blue  { background: #b7cde0; }
+  .swatch-kraft { background: #d6be9c; }
+  .swatch-seed  { background: #bdd6c0; }
+  .sw-name { font-size: 11.5px; font-weight: 700; display: block; white-space: nowrap; }
+  .sw-meta { font-size: 10px; color: rgba(45, 34, 25, 0.72); display: block; margin-top: 1px; white-space: nowrap; }
+
+  .action-stack { display: flex; gap: 6px; align-items: stretch; }
+  .fold-cta {
+    border: 1.5px solid #6b2917; background: var(--warm); color: #fbf4e4;
+    padding: 9px 17px; border-radius: 2px; cursor: pointer;
+    font-size: 12.5px; font-weight: 700; letter-spacing: 0.06em; white-space: nowrap;
+    box-shadow: inset 0 1px 0 rgba(255, 232, 200, 0.45), 0 4px 10px rgba(45, 22, 12, 0.25);
+    transition: transform 140ms ease, background-color 140ms ease, opacity 140ms ease;
+  }
+  .fold-cta:hover:not(:disabled) { background: var(--warm-deep); transform: translateY(-1px); }
+  .fold-cta:disabled {
+    background: #c8bca8; border-color: rgba(50,38,29,0.28); color: #75675a;
+    cursor: not-allowed; box-shadow: none; transform: none;
+  }
+  .reclaim-btn {
+    border: 1.5px solid var(--rule); background: var(--page-hi); color: var(--ink-soft);
+    padding: 9px 12px; border-radius: 2px; cursor: pointer;
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  .reclaim-btn:hover { background: #fff9ee; color: var(--ink); }
+
+  body.capture-mode .top-strip,
+  body.capture-mode .fold-tray,
+  body.capture-mode .edge-prompt,
+  body.capture-mode .book-overlay { display: none !important; }
+</style>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+      "papercraft/": "./papercraft/"
+    }
+  }
+</script>
+</head>
+<body>
+  <!-- 1. 合书态封面纸签 -->
+  <div id="cover-prompt" class="paper-sheet edge-prompt">
+    <div>
+      <div class="edge-title">《纸间微光》</div>
+      <div class="edge-sub">轻触书封，翻开第一卷</div>
+    </div>
+    <button id="open-book-btn" class="fold-cta" type="button">翻开封面</button>
+  </div>
+
+  <!-- 2. 目录态极简底部纸签（目录文字直接印在 3D 曲面书页上，无遮挡弹窗） -->
+  <div id="toc-hint" class="paper-sheet edge-prompt sleeping">
+    <div class="edge-sub">直接点击 3D 书页上的「第一章 · 雨声里的断桥」翻入故事</div>
+    <button id="toc-close-btn" class="reclaim-btn" type="button">合上书</button>
+  </div>
+
+  <!-- 3. 章节扉页（第一章 / 第二章复用） -->
+  <div id="chapter-intro-overlay" class="book-overlay" aria-hidden="true">
+    <div id="chapter-intro-card" class="paper-sheet chapter-card" role="button" tabindex="0">
+      <div id="intro-vol" class="chapter-vol">第一卷 · 第一章</div>
+      <div class="chapter-rule"></div>
+      <h2 id="intro-name" class="chapter-name">雨声里的断桥</h2>
+      <p id="intro-quote" class="chapter-quote">雨落溪谷，一只湿漉漉的小狐狸正守在断桥边。</p>
+      <div class="chapter-enter-hint">轻触进入这一页</div>
+    </div>
+  </div>
+
+  <!-- 4. 章节顶部书签与工具栏 -->
+  <div id="top-strip" class="top-strip ui-sleeping">
+    <div class="paper-sheet story-slip">
+      <div id="story-kicker" class="kicker">《纸间微光》· 第一章</div>
+      <h1 id="story-title" class="story-title">雨声里的断桥</h1>
+      <p id="story-line" class="story-line">细雨拍打着断桥，树下的小狐狸正缩着身子发抖。</p>
+      <div class="goal-tags">
+        <span id="goal-1" class="goal-pill">渡过断桥</span>
+        <span id="goal-2" class="goal-pill">替狐狸避雨</span>
+        <span id="bond-pill" class="goal-pill done hidden"></span>
+      </div>
+    </div>
+
+    <div class="top-tools">
+      <button id="prev-chapter-btn" class="paper-sheet paper-btn hidden" type="button">← 第一章</button>
+      <button id="back-toc-btn" class="paper-sheet paper-btn" type="button">目录</button>
+      <button id="reset-cam-btn" class="paper-sheet paper-btn" type="button">重置视角</button>
+      <button id="toggle-world-btn" class="paper-sheet paper-btn" type="button">合上书</button>
+      <button id="music-btn" class="paper-sheet paper-btn" type="button">配乐</button>
+    </div>
+  </div>
+
+  <!-- 章节达成后浮现的翻往下一章书签 -->
+  <button id="next-chapter-btn" class="next-page-tab hidden" type="button">翻往第二章 · 蒲公英磨坊 →</button>
+
+  <!-- 5. 极简底部折纸托盘 -->
+  <div id="fold-tray" class="paper-sheet fold-tray ui-sleeping">
+    <div class="guide-strip">
+      <span id="guide-msg" class="guide-main">点选地面圆环，为该位置选择一件折纸</span>
+      <span class="guide-cam">拖动旋转 · 滚轮缩放 · 右键平移</span>
+    </div>
+
+    <div class="tray-row">
+      <div class="tray-group">
+        <div class="group-label"><span>落点</span><span id="spot-status"></span></div>
+        <div id="spot-row" class="btn-row"></div>
+      </div>
+
+      <div class="tray-group">
+        <div class="group-label"><span>彩纸</span><span id="paper-hint">选 1 张</span></div>
+        <div id="swatch-row" class="btn-row"></div>
+      </div>
+
+      <div class="tray-group">
+        <div class="group-label"><span>折纸</span></div>
+        <div id="form-row" class="btn-row"></div>
+      </div>
+
+      <div class="action-stack">
+        <button id="reclaim-btn" class="reclaim-btn hidden" type="button">收回</button>
+        <button id="confirm-btn" class="fold-cta" type="button" disabled>确定</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./scene.js"></script>
+</body>
+</html>
