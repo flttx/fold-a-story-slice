@@ -50,6 +50,7 @@ python3 -m http.server 4179 --bind 127.0.0.1
 | --- | --- | --- |
 | `phase` | `closed` \| `preface1` \| `preface2` \| `turn` \| `chapter` \| `ch2` | 直达指定阶段（合书封面 / 第一二章序言 / 翻页定格 / 第一章 / 第二章） |
 | `water` | `watercolor`（默认） \| `layered` | 切换第一章溪流方案：哑光手绘水彩流纹 / 分层剪纸波浪带 |
+| `ux` | `radial`（默认） \| `drag` | 切换折纸交互模式：3D 书页就地锚定纸盘 / 底部可拖放卡带 |
 | `arch` | `full`（默认） \| `stage` | 切换书页拱弧形态 |
 | `brass` | `brushed`（默认） \| `matte` | 切换黄铜护角拉丝高光 / 哑光风格 |
 | `cam` | `low` \| `toc_wide_low` \| `closed_hero` \| `closed_corner` | 快捷机位预设 |
@@ -70,6 +71,7 @@ fold-a-story-slice/
 ├── bookRig.js          # 3D 精装硬壳书、阶梯页垛、拱弧书页、连续封面展开与序言跨页
 ├── chapter2.js         # 第二章「停转的蒲公英磨坊」场景与掀折页 / 拉纸舌机关
 ├── origamiRigs.js      # 5 种立体折纸（纸伞/纸船/纸灯/纸鹤/小屋）骨骼与折痕动画
+├── placementUX.js      # 就地折纸纸盘、智能配纸、双纸小屋选色与拖放交互状态机
 ├── natureSim.js        # 纯数学风场、蝴蝶状态机与落叶空气动力学步进内核
 ├── natureLife.js       # 草木顶点风弯着色器、手绘动态流水、彩蝶与落叶渲染群
 ├── harness.js          # 光照、情绪过渡、后处理景深与纸张引擎宿主

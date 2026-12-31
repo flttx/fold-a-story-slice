@@ -61,32 +61,7 @@
   }
   .edge-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
 
-  /* ---- 2. 非阻塞浮现章题飘带（翻页落地同时立体景致立刻升起，无需再次点击！） ---- */
-  .book-overlay {
-    position: fixed; inset: 0; z-index: 20;
-    display: flex; align-items: flex-start; justify-content: center;
-    padding: 64px 24px 0;
-    pointer-events: none !important;
-    opacity: 0; transition: opacity 420ms ease;
-  }
-  .book-overlay.visible { opacity: 1; }
-
-  .chapter-card {
-    padding: 16px 34px 15px;
-    text-align: center;
-    max-width: min(460px, calc(100vw - 40px));
-    pointer-events: none;
-    background: rgba(246, 239, 224, 0.92);
-    transform: translateY(-10px);
-    transition: transform 420ms ease;
-  }
-  .book-overlay.visible .chapter-card { transform: translateY(0); }
-  .chapter-vol { font-size: 11px; letter-spacing: 0.26em; color: var(--warm); font-weight: 700; }
-  .chapter-rule { width: 44px; height: 1px; background: rgba(184,138,59,0.65); margin: 8px auto; }
-  .chapter-name { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink); }
-  .chapter-quote { margin: 7px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--ink-soft); }
-
-  /* ---- 3. 章节内顶部书签与工具栏 ---- */
+  /* ---- 2. 章节内顶部书签与工具栏 ---- */
   .top-strip {
     position: fixed; top: 14px; left: 16px; right: 16px;
     display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
@@ -129,7 +104,6 @@
     background: var(--warm); color: #fbf4e4; border-color: #6b2917;
   }
   .paper-btn.accent:hover { background: var(--warm-deep); }
-  .swatch-btn.depleted { opacity: 0.42; cursor: not-allowed; }
 
   /* 翻往下一章的书页折角书签 */
   .next-page-tab {
@@ -143,77 +117,191 @@
   }
   .next-page-tab:hover { background: var(--warm-deep); transform: translateX(3px); }
 
-  /* ---- 4. 极简底部折纸托盘 ---- */
-  .fold-tray {
-    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
-    width: min(940px, calc(100vw - 24px));
-    padding: 9px 14px 11px;
-    z-index: 10;
+  /* ---- 4. 左下角极简彩纸袋徽标（平时 95% 画面纯留白给立体书！） ---- */
+  .pouch-dock {
+    position: fixed; left: 16px; bottom: 16px; z-index: 10;
+    display: flex; align-items: center; gap: 10px;
     font-family: "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transition: opacity 320ms ease, transform 320ms ease;
+  }
+  .pouch-dock.ui-sleeping { opacity: 0; transform: translateY(14px); pointer-events: none !important; }
+  .pouch-card {
+    padding: 7px 11px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .pouch-label { font-size: 11px; font-weight: 700; color: var(--ink-soft); letter-spacing: 0.06em; }
+  .pouch-chips { display: flex; align-items: center; gap: 6px; }
+  .pouch-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 700; color: var(--ink);
+    padding: 2px 6px; border-radius: 99px;
+    background: rgba(255, 252, 244, 0.72);
+    border: 1px solid rgba(50, 38, 29, 0.22);
+    transition: opacity 200ms ease;
+  }
+  .pouch-chip.depleted { opacity: 0.38; }
+  .pouch-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    border: 1px solid rgba(50, 38, 29, 0.35);
+    display: inline-block; flex: none;
+  }
+  .play-whisper {
+    padding: 6px 12px; font-size: 11.5px; color: var(--warm-deep); font-weight: 600;
     transition: opacity 360ms ease, transform 360ms ease;
   }
-  .fold-tray.ui-sleeping { transform: translateX(-50%) translateY(18px); }
+  .play-whisper.faded { opacity: 0; transform: translateY(6px); pointer-events: none; }
 
-  .guide-strip {
-    font-size: 12px; color: var(--ink);
+  /* ---- 5. 3D 书页就地锚定折纸纸盘（点书页圆环/已放纸雕原地轻盈弹出，一点即折、零确定键！） ---- */
+  .spot-popover {
+    position: fixed; left: 0; top: 0; z-index: 16;
+    width: 316px; max-width: calc(100vw - 16px); padding: 10px 12px 11px;
+    font-family: "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transform-origin: center bottom;
+    opacity: 0; transform: translate(-50%, -100%) scale(0.92);
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .spot-popover.open {
+    opacity: 1; transform: translate(-50%, -100%) scale(1);
+    pointer-events: auto;
+  }
+  .spot-popover.offscreen {
+    opacity: 0 !important; pointer-events: none !important;
+  }
+  .spot-popover::after {
+    content: ""; position: absolute; left: 50%; bottom: -7px;
+    width: 12px; height: 12px;
+    background: var(--page);
+    border-right: 1.5px solid var(--rule); border-bottom: 1.5px solid var(--rule);
+    transform: translateX(-50%) rotate(45deg);
+  }
+  .pop-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 7px; margin-bottom: 8px;
     border-bottom: 1px dashed var(--rule-faint);
-    padding: 0 2px 7px; margin-bottom: 8px;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   }
-  .guide-main { font-weight: 600; color: var(--warm-deep); }
-  .guide-cam { font-size: 10.5px; color: var(--ink-mute); }
+  .pop-title-wrap { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .pop-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .pop-role { font-size: 10.5px; color: var(--warm); font-weight: 600; }
+  .pop-actions { display: flex; align-items: center; gap: 5px; }
+  .pop-reclaim {
+    border: 1px solid rgba(154, 59, 36, 0.45); background: #fff5ec; color: var(--warm-deep);
+    padding: 3px 8px; border-radius: 2px; cursor: pointer;
+    font-size: 11px; font-weight: 700;
+    transition: background-color 140ms ease;
+  }
+  .pop-reclaim:hover { background: #fbe3d2; }
+  .pop-close {
+    border: none; background: transparent; color: var(--ink-mute);
+    width: 22px; height: 22px; border-radius: 2px; cursor: pointer;
+    font-size: 15px; line-height: 1; display: grid; place-items: center;
+  }
+  .pop-close:hover { background: rgba(50,38,29,0.08); color: var(--ink); }
 
-  .tray-row {
-    display: grid; grid-template-columns: 0.92fr 1.15fr 1.48fr auto; align-items: end; gap: 10px;
+  .pop-forms {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
   }
-  @media (max-width: 900px) { .tray-row { grid-template-columns: 1fr; } }
-  .tray-group { display: flex; flex-direction: column; gap: 5px; }
-  .group-label {
-    font-size: 11px; color: var(--ink-soft); font-weight: 600;
-    display: flex; justify-content: space-between; gap: 6px;
-  }
-  .btn-row { display: flex; gap: 5px; flex-wrap: nowrap; }
-  @media (max-width: 900px) { .btn-row { flex-wrap: wrap; } }
-
-  .spot-btn, .form-btn {
+  .origami-card {
     border: 1.5px solid var(--rule); background: var(--page-hi);
-    padding: 6px 7px; border-radius: 2px; cursor: pointer;
-    text-align: center; color: var(--ink); flex: 1 1 0;
-    box-shadow: 0 1px 3px rgba(34, 24, 16, 0.10);
-    transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
-    position: relative;
+    padding: 6px 3px 5px; border-radius: 3px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    color: var(--ink); position: relative;
+    box-shadow: 0 2px 4px rgba(34, 24, 16, 0.08);
+    transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
   }
-  .spot-btn:hover, .form-btn:hover { transform: translateY(-1px); border-color: rgba(150,60,36,0.55); }
-  .spot-btn.selected, .form-btn.selected {
+  .origami-card:hover:not(:disabled) {
+    transform: translateY(-3px); border-color: var(--warm);
+    background: #fff7ea;
+    box-shadow: 0 5px 10px rgba(45, 24, 12, 0.16);
+  }
+  .origami-card.recommended {
+    border-color: rgba(191, 84, 56, 0.58);
+    background: #fdf3e4;
+  }
+  .origami-card.current-placed {
+    border-color: var(--moss); background: #edf5ef;
+  }
+  .origami-card.house-picking {
     border-color: var(--warm-deep); background: #f8e5d0; color: var(--warm-deep);
-    box-shadow: 0 0 0 1.5px rgba(191,84,56,0.28), 0 3px 6px rgba(34,24,16,0.14);
+    box-shadow: 0 0 0 1.5px rgba(191,84,56,0.32), 0 4px 8px rgba(45,24,12,0.16);
   }
-  .spot-btn.occupied::after {
-    content: ""; position: absolute; top: 4px; right: 4px;
-    width: 6px; height: 6px; border-radius: 50%; background: var(--moss);
+  .origami-card:disabled {
+    opacity: 0.42; cursor: not-allowed; box-shadow: none;
   }
-  .fb-title { font-size: 11.5px; font-weight: 700; display: block; white-space: nowrap; }
-  .fb-sub { font-size: 10px; color: var(--ink-mute); display: block; margin-top: 1px; white-space: nowrap; }
-  .form-btn.selected .fb-sub, .spot-btn.selected .fb-sub { color: var(--warm-deep); opacity: 0.85; }
+  .origami-icon { width: 26px; height: 26px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .origami-name { font-size: 11px; font-weight: 700; line-height: 1.1; }
+  .origami-badge {
+    position: absolute; top: -6px; right: -3px;
+    font-size: 9px; font-weight: 700; line-height: 1;
+    padding: 2px 4px; border-radius: 2px;
+    background: var(--warm); color: #fbf4e4;
+    box-shadow: 0 1px 3px rgba(45,20,10,0.22);
+  }
+  .origami-badge.muted { background: #8f7b65; }
 
-  .swatch-btn {
-    border: 1.5px solid rgba(50, 38, 29, 0.42);
-    box-shadow: inset 0 1.5px 0 rgba(255, 250, 238, 0.6), 0 1px 3px rgba(34, 24, 16, 0.14);
-    padding: 6px 6px; border-radius: 2px; cursor: pointer;
-    text-align: center; color: var(--ink); flex: 1 1 0;
-    transition: transform 140ms ease, box-shadow 140ms ease;
+  .pop-colors {
+    margin-top: 8px; padding-top: 7px;
+    border-top: 1px dashed var(--rule-faint);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
-  .swatch-btn:hover { transform: translateY(-2px); }
-  .swatch-btn.selected {
-    transform: translateY(-3px); border-color: var(--warm-deep);
-    box-shadow: inset 0 1.5px 0 rgba(255,250,238,0.85), 0 0 0 2px rgba(191,84,56,0.38), 0 5px 9px rgba(34,24,16,0.20);
+  .pop-color-label { font-size: 10.5px; color: var(--ink-mute); white-space: nowrap; }
+  .pop-color-dots { display: flex; align-items: center; gap: 5px; }
+  .color-dot-btn {
+    border: 1.5px solid rgba(50, 38, 29, 0.36);
+    background: var(--page-hi); padding: 2px 7px 2px 5px;
+    border-radius: 99px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; font-weight: 600; color: var(--ink-soft);
+    transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
   }
-  .swatch-red   { background: #e8b8ad; }
-  .swatch-blue  { background: #b7cde0; }
-  .swatch-kraft { background: #d6be9c; }
-  .swatch-seed  { background: #bdd6c0; }
-  .sw-name { font-size: 11.5px; font-weight: 700; display: block; white-space: nowrap; }
-  .sw-meta { font-size: 10px; color: rgba(45, 34, 25, 0.72); display: block; margin-top: 1px; white-space: nowrap; }
+  .color-dot-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--warm); }
+  .color-dot-btn.active {
+    border-color: var(--warm-deep); color: var(--warm-deep); background: #faead9;
+    box-shadow: 0 0 0 1.5px rgba(191, 84, 56, 0.25);
+  }
+  .color-dot-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+  .house-pair-bar {
+    margin-top: 8px; padding-top: 7px;
+    border-top: 1px dashed var(--rule-faint);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .house-pair-slots { display: flex; align-items: center; gap: 5px; }
+  .house-slot-pill {
+    border: 1.5px solid rgba(50, 38, 29, 0.34); background: var(--page-hi);
+    padding: 3px 8px; border-radius: 99px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; font-weight: 700; color: var(--ink-soft);
+    transition: border-color 130ms ease, background-color 130ms ease;
+  }
+  .house-slot-pill.editing {
+    border-color: var(--warm-deep); background: #faead9; color: var(--warm-deep);
+    box-shadow: 0 0 0 1.5px rgba(191, 84, 56, 0.24);
+  }
+  .house-plus { font-size: 11px; color: var(--ink-mute); font-weight: 700; }
+  .house-go-btn {
+    border: 1.5px solid #6b2917; background: var(--warm); color: #fbf4e4;
+    padding: 4px 11px; border-radius: 2px; cursor: pointer;
+    font-size: 11px; font-weight: 700; white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(45, 22, 12, 0.22);
+    transition: background-color 130ms ease, transform 130ms ease;
+  }
+  .house-go-btn:hover { background: var(--warm-deep); transform: translateY(-1px); }
+
+  /* ---- 6. A/B 实验模式 (?ux=drag) 极细可拖拽折纸卡带 ---- */
+  .drag-strip {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    z-index: 12; padding: 7px 11px;
+    display: flex; align-items: center; gap: 8px;
+    font-family: "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transition: opacity 320ms ease, transform 320ms ease;
+  }
+  .drag-strip.ui-sleeping { opacity: 0; transform: translateX(-50%) translateY(16px); pointer-events: none !important; }
+  .drag-strip-hint { font-size: 11px; font-weight: 600; color: var(--ink-soft); white-space: nowrap; }
+  .drag-strip-cards { display: flex; gap: 6px; }
+  .drag-strip-cards .origami-card { width: 54px; cursor: grab; user-select: none; touch-action: none; }
+  .drag-strip-cards .origami-card:active { cursor: grabbing; }
+  @media (max-width: 960px) { .drag-strip { bottom: 64px; } }
 
   .action-stack { display: flex; gap: 6px; align-items: stretch; }
   .fold-cta {
@@ -237,10 +325,11 @@
   .reclaim-btn:hover { background: #fff9ee; color: var(--ink); }
 
   body.capture-mode .top-strip,
-  body.capture-mode .fold-tray,
+  body.capture-mode .pouch-dock,
+  body.capture-mode .spot-popover,
+  body.capture-mode .drag-strip,
   body.capture-mode .edge-prompt,
-  body.capture-mode .next-page-tab,
-  body.capture-mode .book-overlay { display: none !important; }
+  body.capture-mode .next-page-tab { display: none !important; }
 </style>
 <script type="importmap">
   {
@@ -296,34 +385,46 @@
   <!-- 章节达成后浮现的翻往下一章书签 -->
   <button id="next-chapter-btn" class="next-page-tab hidden" type="button">翻往第二章 · 蒲公英磨坊 →</button>
 
-  <!-- 5. 极简底部折纸托盘 -->
-  <div id="fold-tray" class="paper-sheet fold-tray ui-sleeping">
-    <div class="guide-strip">
-      <span id="guide-msg" class="guide-main">点选地面圆环，为该位置选择一件折纸</span>
-      <span class="guide-cam">拖动旋转 · 滚轮缩放 · 右键平移</span>
+  <!-- 5. 左下角极简彩纸袋徽标（平时零底部大表单，把整个立体书画面还给故事！） -->
+  <div id="pouch-dock" class="pouch-dock ui-sleeping">
+    <div class="paper-sheet pouch-card">
+      <span class="pouch-label">彩纸袋</span>
+      <div id="pouch-chips" class="pouch-chips"></div>
     </div>
+    <div id="play-whisper" class="paper-sheet play-whisper">轻点书页上的虚线圆环即可折纸 · 点已放纸雕可换纸或收回</div>
+  </div>
 
-    <div class="tray-row">
-      <div class="tray-group">
-        <div class="group-label"><span>落点</span><span id="spot-status"></span></div>
-        <div id="spot-row" class="btn-row"></div>
+  <!-- 6. 3D 书页就地锚定折纸纸盘（点圆环/纸雕原地浮现，一点即折、顺手切色、无确定按钮！） -->
+  <div id="spot-popover" class="paper-sheet spot-popover" aria-hidden="true">
+    <div class="pop-head">
+      <div class="pop-title-wrap">
+        <span id="pop-title" class="pop-title">小狐狸旁</span>
+        <span id="pop-role" class="pop-role">避雨心愿</span>
       </div>
-
-      <div class="tray-group">
-        <div class="group-label"><span>彩纸</span><span id="paper-hint">选 1 张</span></div>
-        <div id="swatch-row" class="btn-row"></div>
-      </div>
-
-      <div class="tray-group">
-        <div class="group-label"><span>折纸</span></div>
-        <div id="form-row" class="btn-row"></div>
-      </div>
-
-      <div class="action-stack">
-        <button id="reclaim-btn" class="reclaim-btn hidden" type="button">收回</button>
-        <button id="confirm-btn" class="fold-cta" type="button" disabled>确定</button>
+      <div class="pop-actions">
+        <button id="pop-reclaim-btn" class="pop-reclaim hidden" type="button">收回彩纸</button>
+        <button id="pop-close-btn" class="pop-close" type="button" aria-label="关闭">×</button>
       </div>
     </div>
+    <div id="pop-forms" class="pop-forms"></div>
+    <div id="house-pair-bar" class="house-pair-bar hidden">
+      <div class="house-pair-slots">
+        <button id="house-slot-0" class="house-slot-pill" type="button">屋顶</button>
+        <span class="house-plus">+</span>
+        <button id="house-slot-1" class="house-slot-pill" type="button">墙面</button>
+      </div>
+      <button id="house-go-btn" class="house-go-btn" type="button">折小屋</button>
+    </div>
+    <div class="pop-colors">
+      <span id="pop-color-label" class="pop-color-label">自动配纸</span>
+      <div id="pop-color-dots" class="pop-color-dots"></div>
+    </div>
+  </div>
+
+  <!-- 7. A/B 实验模式 (?ux=drag)：底部可拖放折纸卡带（默认 radial 模式隐藏） -->
+  <div id="drag-strip" class="paper-sheet drag-strip ui-sleeping hidden">
+    <span class="drag-strip-hint">拖起折纸落到书页圆环：</span>
+    <div id="drag-strip-cards" class="drag-strip-cards"></div>
   </div>
 
   <script type="module" src="./scene.js"></script>

@@ -1,6 +1,6 @@
 // 《纸间微光》第一章「雨声里的断桥」— 真实精装立体书（半皮圆脊+铜质护角+拱弧页垛+柔性曲面翻页+3D目录直点）
 import * as P2 from 'papercraft/lib/paperkit-2d.js';
-import { makeCard, layeredCard, clusterLayout } from 'papercraft/lib/paperkit-3d.js';
+import { makeCard, layeredCard, clusterLayout, paperMaterial } from 'papercraft/lib/paperkit-3d.js';
 import { createLife } from 'papercraft/lib/paper-life.js';
 import { FeltPianoPlayer } from 'papercraft/lib/paper-music.js';
 import { createHarness, MOODS } from './harness.js';
@@ -14,6 +14,10 @@ import {
   WIND_UNIFORMS, attachFoliageWind, createAnimatedBrook,
   createButterflyFlock, createAerodynamicLeaves
 } from './natureLife.js';
+import {
+  PAPERS, FORMS, formInfo, paperInfo, getAvailablePouch,
+  getSpotFormOptions, pickSmartPapers, createPlacementController
+} from './placementUX.js';
 
 const Q = new URLSearchParams(location.search);
 if (Q.has('capture')) document.body.classList.add('capture-mode');
@@ -21,6 +25,7 @@ const ARCH_MODE  = Q.get('arch') === 'stage' ? 'stage' : 'full';
 const SHELL_MODE = Q.get('shell') === 'procedural' ? 'procedural' : 'blender';
 const BRASS_MODE = Q.get('brass') === 'matte' ? 'matte' : 'brushed';
 const WATER_MODE = Q.get('water') === 'layered' ? 'layered' : 'watercolor';
+const UX_MODE    = Q.get('ux') === 'drag' ? 'drag' : 'radial';
 
 // ---- 1. 雨夜童话溪谷色盘 ----
 const C = {
@@ -217,9 +222,8 @@ const worldPopup = (pts, paint, o = {}) => {
   return h;
 };
 
-// ---- 3. 3 个贴合曲面的地面手绘虚线圆环 ----
+// ---- 3. 3 个贴合曲面的地面手绘虚线圆环 + 3D 平铺彩纸预演片 ----
 const spotRings = {};
-let selectedSpotId = 'fox';
 
 function createInkRingMesh(spot) {
   const S = 256;
@@ -261,6 +265,24 @@ Object.values(CH2_SPOTS).forEach(s => {
   ch2SpotRings[s.id] = createInkRingMesh({ ...s, _spreadKey: 'ch2' });
   ch2SpotRings[s.id].visible = false;
 });
+
+// 落纸前的 3D 平铺彩纸预演（支持单张纸与双纸叠放小屋，贴合 3D 书页坡度，零每帧分配！）
+const paperPreviewGroup = new THREE.Group();
+paperPreviewGroup.visible = false;
+const previewSheetGeo = new THREE.BoxGeometry(2.55, 0.045, 2.55);
+const previewSheet1Mat = paperMaterial({ color: '#d95c48', normalMap: H.paper.normalMap, normalScale: 0.35 });
+const previewSheet2Mat = paperMaterial({ color: '#b58454', normalMap: H.paper.normalMap, normalScale: 0.35 });
+const previewSheet1 = new THREE.Mesh(previewSheetGeo, previewSheet1Mat);
+const previewSheet2 = new THREE.Mesh(previewSheetGeo, previewSheet2Mat);
+previewSheet1.position.y = 0.04;
+previewSheet2.position.y = 0.095;
+previewSheet1.receiveShadow = previewSheet2.receiveShadow = true;
+paperPreviewGroup.add(previewSheet1, previewSheet2);
+H.scene.add(paperPreviewGroup);
+const _projVec = new THREE.Vector3();
+const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -2.2);
+const _dragHit = new THREE.Vector3();
+let dragWorldPos = null;
 
 // ---- 4. 专属纸雕美术库 ----
 const mound = (w, h, lobes = 7, depth = 0.18) => P2.shape.mound(rnd, { w, h, lobes, depth });
@@ -1015,14 +1037,29 @@ function updateFoxNavigationPlan() {
   foxNav.wpIdx = 0;
 }
 
-const coverPromptEl  = document.getElementById('cover-prompt');
-const tocHintEl      = document.getElementById('toc-hint');
-const tocHintMsgEl   = document.getElementById('toc-hint-msg');
-const topStripEl     = document.getElementById('top-strip');
-const foldTrayEl     = document.getElementById('fold-tray');
-const nextChapBtn    = document.getElementById('next-chapter-btn');
-const prevChapBtn    = document.getElementById('prev-chapter-btn');
-const switchCh2Btn   = document.getElementById('switch-ch2-btn');
+const coverPromptEl   = document.getElementById('cover-prompt');
+const tocHintEl       = document.getElementById('toc-hint');
+const tocHintMsgEl    = document.getElementById('toc-hint-msg');
+const topStripEl      = document.getElementById('top-strip');
+const pouchDockEl     = document.getElementById('pouch-dock');
+const pouchChipsEl    = document.getElementById('pouch-chips');
+const playWhisperEl   = document.getElementById('play-whisper');
+const spotPopoverEl   = document.getElementById('spot-popover');
+const popTitleEl      = document.getElementById('pop-title');
+const popRoleEl       = document.getElementById('pop-role');
+const popReclaimBtn   = document.getElementById('pop-reclaim-btn');
+const popFormsEl      = document.getElementById('pop-forms');
+const housePairBarEl  = document.getElementById('house-pair-bar');
+const houseSlot0Btn   = document.getElementById('house-slot-0');
+const houseSlot1Btn   = document.getElementById('house-slot-1');
+const houseGoBtn      = document.getElementById('house-go-btn');
+const popColorLabelEl = document.getElementById('pop-color-label');
+const popColorDotsEl  = document.getElementById('pop-color-dots');
+const dragStripEl     = document.getElementById('drag-strip');
+const dragStripCardsEl = document.getElementById('drag-strip-cards');
+const nextChapBtn     = document.getElementById('next-chapter-btn');
+const prevChapBtn     = document.getElementById('prev-chapter-btn');
+const switchCh2Btn    = document.getElementById('switch-ch2-btn');
 
 function clearIntroTimer() {
   if (introTimerId !== null) { clearTimeout(introTimerId); introTimerId = null; }
@@ -1035,10 +1072,20 @@ function setEdgePromptVisible(el, vis) {
 
 function setChapterChromeActive(active) {
   topStripEl.classList.toggle('ui-sleeping', !active);
-  foldTrayEl.classList.toggle('ui-sleeping', !active);
+  pouchDockEl.classList.toggle('ui-sleeping', !active);
   topStripEl.inert = !active;
-  foldTrayEl.inert = !active;
-  if (!active) nextChapBtn.classList.add('hidden');
+  pouchDockEl.inert = !active;
+  if (UX_MODE === 'drag') {
+    dragStripEl.classList.remove('hidden');
+    dragStripEl.classList.toggle('ui-sleeping', !active);
+    dragStripEl.inert = !active;
+  }
+  if (!active) {
+    nextChapBtn.classList.add('hidden');
+    placementUX.dismiss();
+    paperPreviewGroup.visible = false;
+    dragWorldPos = null;
+  }
 }
 
 function syncChimneyAnchor(chNum, spotId) {
@@ -1126,17 +1173,28 @@ function foldActiveChapterPopups(up) {
   }
 }
 
-function updateSpotRingVisuals() {
+function updateSpotRingVisuals(t = 0) {
+  const st = placementUX.state;
+  const focusSpot = st.openSpotId || st.dragSnapSpotId || st.hoveredSpotId;
   for (const chNum of [1, 2]) {
     const meta = CHAPTER_META[chNum];
     const showRings = bookPhase === 'chapter' && activeChapter === chNum;
     for (const sid of meta.order) {
       const m = meta.rings[sid];
-      const active = showRings && sid === selectedSpotId;
+      const active = showRings && sid === focusSpot;
       const hasItem = Boolean(slotsByCh[chNum][sid] && !slotsByCh[chNum][sid].removing);
       m.visible = showRings;
-      m.material.color.set(active ? '#bf5438' : (hasItem ? '#3e6453' : '#4a392b'));
-      m.material.opacity = active ? 0.88 : (hasItem ? 0.45 : 0.42);
+      if (active) {
+        m.material.color.set('#bf5438');
+        m.material.opacity = 0.92;
+      } else if (hasItem) {
+        m.material.color.set('#3e6453');
+        m.material.opacity = 0.34;
+      } else {
+        // 空落点柔和呼吸，自然指引玩家轻点折纸
+        m.material.color.set('#594331');
+        m.material.opacity = 0.44 + 0.14 * Math.sin(t * 2.4 + sid.length);
+      }
     }
   }
 }
@@ -1182,6 +1240,9 @@ const SPREAD_RANK = { toc: 0, preface1: 0, ch1: 1, preface2: 2, ch2: 3 };
 function beginPageTurn(fromSpread, toSpread) {
   clearIntroTimer();
   clearPaperBursts();
+  placementUX.dismiss();
+  paperPreviewGroup.visible = false;
+  dragWorldPos = null;
   tabDragState = null;
   ptrState = null;
   dom.classList.remove('hover-link');
@@ -1257,10 +1318,8 @@ function enterChapterScene(chNum) {
     paperPouch.red += 1;
   }
 
-  // 重置当前章节默认选点
-  selectedSpotId = curMeta().order[0];
-  selectedForm = null;
-  ensureSelectedPapersAvailable();
+  // 进入章节保持画面极致清爽：不默认弹出任何折纸面板，玩家轻点书页圆环即就地展开！
+  placementUX.dismiss();
 
   const m = curMeta();
   document.getElementById('story-kicker').textContent = m.kicker;
@@ -1272,7 +1331,6 @@ function enterChapterScene(chNum) {
   worldPopupsRaised = true;
   foldActiveChapterPopups(true);
   setChapterChromeActive(true);
-  rebuildSpotButtons();
   recomputeSceneState(activeChapter === 2 && foxCompanionBond ? '小狐狸摇着红围巾跟来了第二章，还替你多带了 1 张暖红纸！先掀开磨坊前的「枯枝小折页」试试吧。' : m.openingLine);
   // 重返已有进度的章节时，立刻同步当前天光与雨停状态，避免闪回 1~2 秒暴雨黑夜与萤火虫！
   moodBlendCurrent = moodBlendTarget;
@@ -1281,7 +1339,7 @@ function enterChapterScene(chNum) {
     life.setNight(Math.max(0, 1 - moodBlendCurrent * 1.12));
     ch1Brook.resetWake();
   }
-  renderTrayUI();
+  renderPlacementUI();
   updateSpotRingVisuals();
 }
 
@@ -1289,6 +1347,9 @@ function triggerCloseBook() {
   if (bookPhase === 'closed' || bookPhase === 'closing_book') return;
   clearIntroTimer();
   clearPaperBursts();
+  placementUX.dismiss();
+  paperPreviewGroup.visible = false;
+  dragWorldPos = null;
   tabDragState = null;
   ptrState = null;
   dom.classList.remove('hover-link');
@@ -1435,10 +1496,36 @@ function resolvePullTabRelease(pullVal) {
     H.recordFlap({ size: 0.9, up: true, pan: 0.45, distance: 1, key: 'mill_spin' });
     spawnPaperBurst(CH2_MILL_AT[0], bookRig.pageHeight(CH2_MILL_AT[0], 'ch2') + 5.2, CH2_MILL_AT[1] + 2.2, ['#fffdf4', '#f7eed4', '#e8ca86'], 16);
     recomputeSceneState('纸舌拉到位，大风车呼呼飞转起来，蒲公英绒毛漫天飞舞，面包吊篮缓缓升起！');
-    renderTrayUI();
+    renderPlacementUI();
   } else {
     ch2World.setTabTarget(0.0);
   }
+}
+
+function hitTestPlacedSlot(rc) {
+  const m = curMeta();
+  let bestSpot = null, bestDist = Infinity;
+  for (const sid of m.order) {
+    const sl = curSlots()[sid];
+    if (!sl || sl.removing || !sl.group || !sl.group.visible) continue;
+    const hits = rc.intersectObject(sl.group, true);
+    if (hits.length > 0 && hits[0].distance < bestDist) {
+      bestDist = hits[0].distance;
+      bestSpot = sid;
+    }
+  }
+  return bestSpot;
+}
+
+function findNearestSnapSpot(wx, wz, radius = 4.8) {
+  const m = curMeta();
+  let best = null, bestD = radius;
+  for (const sid of m.order) {
+    const s = m.spots[sid];
+    const d = Math.hypot(wx - s.x, wz - s.z);
+    if (d < bestD) { bestD = d; best = sid; }
+  }
+  return best;
 }
 
 dom.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1447,6 +1534,7 @@ dom.addEventListener('pointerdown', (e) => {
   if (bookPhase === 'chapter' && activeChapter === 2 && e.button === 0) {
     setRayFromEvent(e);
     if (raycaster.intersectObject(ch2World.pullTabMesh, false).length > 0) {
+      placementUX.dismiss();
       tabDragState = { startX: e.clientX, startPull: ch2World.getTabPull(), moved: 0 };
       return;
     }
@@ -1455,6 +1543,23 @@ dom.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  // A/B 实验模式 (?ux=drag)：拖纸在 3D 书页上方滑动并磁吸圆环
+  if (placementUX.state.mode === 'dragging') {
+    setRayFromEvent(e);
+    if (raycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+      const clampedX = THREE.MathUtils.clamp(_dragHit.x, -BOOK_DIM.halfW + 1.5, BOOK_DIM.halfW - 1.5);
+      const clampedZ = THREE.MathUtils.clamp(_dragHit.z, BOOK_DIM.z0 + 1.5, BOOK_DIM.z1 - 1.5);
+      dragWorldPos = { x: clampedX, z: clampedZ };
+      const prevSnap = placementUX.state.dragSnapSpotId;
+      const snap = findNearestSnapSpot(clampedX, clampedZ, 4.8);
+      placementUX.updateDragSnap(snap);
+      if (snap && snap !== prevSnap) {
+        H.recordFlap({ size: 0.25, up: true, pan: clampedX / 28, distance: 1, key: `snap_${snap}` });
+      }
+    }
+    return;
+  }
+
   if (tabDragState) {
     const dx = e.clientX - tabDragState.startX;
     tabDragState.moved = Math.max(tabDragState.moved, Math.abs(dx));
@@ -1475,12 +1580,20 @@ window.addEventListener('pointermove', (e) => {
       dom.classList.toggle('hover-link', hit);
       return;
     }
-    if (bookPhase === 'chapter' && activeChapter === 2) {
+    if (bookPhase === 'chapter') {
       setRayFromEvent(e);
-      const hitMech = raycaster.intersectObjects([ch2World.flapLidMesh, ch2World.pullTabMesh], false).length > 0;
-      dom.classList.toggle('hover-link', hitMech);
+      const ringHits = raycaster.intersectObjects(Object.values(curMeta().rings), false);
+      const placedHit = hitTestPlacedSlot(raycaster);
+      const hoverSpot = placedHit || (ringHits.length > 0 ? ringHits[0].object.userData.spotId : null);
+      placementUX.setHoveredSpot(hoverSpot);
+      let hitAny = Boolean(hoverSpot);
+      if (!hitAny && activeChapter === 2) {
+        hitAny = raycaster.intersectObjects([ch2World.flapLidMesh, ch2World.pullTabMesh], false).length > 0;
+      }
+      dom.classList.toggle('hover-link', hitAny);
       return;
     }
+    placementUX.setHoveredSpot(null);
     dom.classList.remove('hover-link');
     return;
   }
@@ -1507,6 +1620,12 @@ let bridgeShake = 0;
 let foxPokeHop = 0;
 
 window.addEventListener('pointerup', (e) => {
+  if (placementUX.state.mode === 'dragging') {
+    dragWorldPos = null;
+    placementUX.endDrag(true);
+    return;
+  }
+
   if (tabDragState) {
     const wasClick = tabDragState.moved < 8;
     const finalPull = wasClick ? 1.0 : ch2World.getTabTarget();
@@ -1536,45 +1655,55 @@ window.addEventListener('pointerup', (e) => {
 
   if (bookPhase !== 'chapter') return;
 
-  // 通用：点当前章节的 3 个地面圆环
-  const ringHits = raycaster.intersectObjects(Object.values(curMeta().rings), false);
-  if (ringHits.length > 0) {
-    selectSpot(ringHits[0].object.userData.spotId, true);
+  // 第二章实体纸艺机关最高优先：掀折页（点开直接掀 140°）
+  if (activeChapter === 2 && raycaster.intersectObject(ch2World.flapLidMesh, false).length > 0) {
+    placementUX.dismiss();
+    const firstOpen = ch2World.openFlap();
+    H.recordFlap({ size: 0.72, up: true, pan: 0.2, distance: 1, key: 'ch2_flap_open' });
+    const [fx, fz] = ch2World.flapPos;
+    ch2Butterflies.startleNear(fx, fz, 8.0);
+    spawnPaperBurst(fx, bookRig.pageHeight(fx, 'ch2') + 1.0, fz, ['#c45338', '#d9c59e', '#8b6343'], 12);
+    if (firstOpen && !ch2FlapBonusGiven) {
+      ch2FlapBonusGiven = true;
+      paperPouch.kraft += 1;
+      recomputeSceneState('你掀开枯枝小折页，卡死的齿轮哗啦松开了，还在暗格里捡到 +1 张牛皮纸！');
+    } else {
+      recomputeSceneState('齿轮暗格已经清干净了，折好风帆后向右拉动书边红纸舌即可启动风车！');
+    }
+    renderPlacementUI();
     return;
   }
 
-  // ---- 第二章专属 3D 机关与微互动 ----
+  // 通用优先：直接点击已放好的 3D 纸雕（就地弹出换纸 / 收回纸盘！）或点击 3 个地面圆环
+  const placedSpotHit = hitTestPlacedSlot(raycaster);
+  if (placedSpotHit) {
+    placementUX.openSpot(placedSpotHit);
+    return;
+  }
+  const ringHits = raycaster.intersectObjects(Object.values(curMeta().rings), false);
+  if (ringHits.length > 0) {
+    placementUX.openSpot(ringHits[0].object.userData.spotId);
+    return;
+  }
+
+  // ---- 第二章角色微互动 ----
   if (activeChapter === 2) {
-    if (raycaster.intersectObject(ch2World.flapLidMesh, false).length > 0) {
-      const firstOpen = ch2World.openFlap();
-      H.recordFlap({ size: 0.72, up: true, pan: 0.2, distance: 1, key: 'ch2_flap_open' });
-      const [fx, fz] = ch2World.flapPos;
-      ch2Butterflies.startleNear(fx, fz, 8.0);
-      spawnPaperBurst(fx, bookRig.pageHeight(fx, 'ch2') + 1.0, fz, ['#c45338', '#d9c59e', '#8b6343'], 12);
-      if (firstOpen && !ch2FlapBonusGiven) {
-        ch2FlapBonusGiven = true;
-        paperPouch.kraft += 1;
-        recomputeSceneState('你掀开枯枝小折页，卡死的齿轮哗啦松开了，还在暗格里捡到 +1 张牛皮纸！');
-      } else {
-        recomputeSceneState('齿轮暗格已经清干净了，折好风帆后向右拉动书边红纸舌即可启动风车！');
-      }
-      renderTrayUI();
-      return;
-    }
     if (raycaster.intersectObject(ch2World.mouseHandle.group, true).length > 0) {
       H.recordFlap({ size: 0.35, up: true, pan: 0.1, distance: 1, key: 'poke_mouse' });
-      selectSpot('oven', true);
+      placementUX.openSpot('oven');
       document.getElementById('story-line').textContent = (ch2MillPowered && ch2OvenWarmed)
         ? '田鼠面包师开心地捧出刚出炉的热面包：“多亏了你的折纸，整个山坡都香喷喷的！”'
         : '田鼠面包师擦擦厨师帽：“掀开枯枝、让风车转起来，再帮我烘暖烤炉好吗？”';
       return;
     }
     if (raycaster.intersectObject(ch2World.millHandle.group, true).length > 0) {
-      selectSpot('mill', true);
+      placementUX.openSpot('mill');
       document.getElementById('story-line').textContent = ch2MillPowered
         ? '大风车正迎着暖风呼呼旋转，把磨好的麦粉送进面包房！'
         : '磨坊大风车一动不动——掀开前方枯枝小折页，在「风车塔旁」折纸鹤/纸伞，再拉动书边红纸舌！';
+      return;
     }
+    placementUX.dismiss();
     return;
   }
 
@@ -1582,7 +1711,7 @@ window.addEventListener('pointerup', (e) => {
   if (raycaster.intersectObjects([foxHandle.group, foxWishBubble.group, foxHappyBubble.group], true).length > 0) {
     foxPokeHop = 1.0;
     H.recordFlap({ size: 0.35, up: true, pan: -0.3, distance: 1, key: 'poke_fox' });
-    selectSpot('fox', true);
+    placementUX.openSpot('fox');
     document.getElementById('story-line').textContent = foxIsHappy
       ? '小狐狸摇了摇红围巾，眼睛弯成了暖融融的月牙。'
       : '小狐狸抖了抖湿润的耳朵，轻轻望向身旁的圆环。';
@@ -1595,6 +1724,7 @@ window.addEventListener('pointerup', (e) => {
     H.recordFlap({ size: 0.65, up: true, pan: -0.45, distance: 1.2, key: 'poke_willow' });
     spawnPaperBurst(WILLOW_AT[0], bookRig.pageHeight(WILLOW_AT[0]) + 6.5, WILLOW_AT[1], [C.willow, C.willowAccA, C.willowAccB], 12);
     document.getElementById('story-line').textContent = '老柳树轻轻一颤，几片青色纸叶打着旋儿落了下来。';
+    placementUX.dismiss();
     return;
   }
 
@@ -1603,6 +1733,7 @@ window.addEventListener('pointerup', (e) => {
     H.recordFlap({ size: 0.3, up: true, pan: -0.5, distance: 1, key: 'poke_lantern' });
     spawnPaperBurst(FOX_AT[0] - 2.9, bookRig.pageHeight(FOX_AT[0] - 2.9) + 2.6, FOX_AT[1] + 1.3, [C.lampGlow, '#fff3cf'], 7);
     document.getElementById('story-line').textContent = '石灯里的暖火跳动了一下，映亮了脚边的青石路。';
+    placementUX.dismiss();
     return;
   }
 
@@ -1610,15 +1741,19 @@ window.addEventListener('pointerup', (e) => {
     bridgeShake = 1.0;
     H.recordFlap({ size: 0.55, up: false, pan: 0.45, distance: 1.3, key: 'poke_bridge' });
     spawnPaperBurst(BRIDGE_AT[0], bookRig.pageHeight(BRIDGE_AT[0]) + 1.2, BRIDGE_AT[1], [C.ripple, C.brook, '#f0f5f7'], 10);
-    selectSpot('brook', true);
+    placementUX.openSpot('brook');
     document.getElementById('story-line').textContent = '木桥在雨水中轻轻晃动，在「断桥溪面」折纸船，或在「溪畔空地」双纸合折小屋都能帮它过河。';
     return;
   }
 
   if (clearingHintBubble && clearingHintBubble.group.visible && raycaster.intersectObject(clearingHintBubble.group, true).length > 0) {
-    selectSpot('clearing', true);
+    placementUX.openSpot('clearing');
     document.getElementById('story-line').textContent = '这片宽敞草坪可以双纸合折「小屋」（同时避雨并修桥），也可以自由摆放纸灯或纸鹤装点故事。';
+    return;
   }
+
+  // 点击空白书页或桌面，轻巧收起就地纸盘
+  placementUX.dismiss();
 });
 
 dom.addEventListener('wheel', (e) => {
@@ -1635,46 +1770,30 @@ dom.addEventListener('dblclick', () => {
 });
 
 window.addEventListener('pointercancel', () => {
+  if (placementUX.state.mode === 'dragging') { dragWorldPos = null; placementUX.endDrag(false); }
   if (tabDragState) { const v = ch2World.getTabTarget(); tabDragState = null; resolvePullTabRelease(v); }
   ptrState = null;
 });
 window.addEventListener('blur', () => {
+  if (placementUX.state.mode === 'dragging') { dragWorldPos = null; placementUX.endDrag(false); }
   tabDragState = null;
   ptrState = null;
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && bookPhase === 'preface' && document.activeElement === document.body) {
+  if (e.key === 'Escape' && bookPhase === 'chapter') {
+    placementUX.dismiss();
+  } else if (e.key === 'Enter' && bookPhase === 'preface' && document.activeElement === document.body) {
     advanceFromPreface();
   }
 });
 
-// ---- 8. 极简分落点折纸系统 ----
-const PAPERS = [
-  { id: 'red',   name: '暖红纸', meta: '暖意', base: '#d95c48', acc: '#f5c78e', cls: 'swatch-red',   speckle: 'warm' },
-  { id: 'blue',  name: '晴蓝纸', meta: '轻盈', base: '#5084b5', acc: '#dcebf7', cls: 'swatch-blue',  speckle: 'water' },
-  { id: 'kraft', name: '牛皮纸', meta: '厚实', base: '#b58454', acc: '#e3cba7', cls: 'swatch-kraft', speckle: 'kraft' },
-  { id: 'seed',  name: '种子纸', meta: '生机', base: '#528c68', acc: '#f0df9e', cls: 'swatch-seed',  speckle: 'seed' },
-];
-
-const FORMS = [
-  { key: 'umbrella', label: '纸伞', sub: '遮雨', needPapers: 1 },
-  { key: 'boat',     label: '纸船', sub: '渡溪', needPapers: 1 },
-  { key: 'lantern',  label: '纸灯', sub: '照明', needPapers: 1 },
-  { key: 'crane',    label: '纸鹤', sub: '陪伴', needPapers: 1 },
-  { key: 'house',    label: '小屋', sub: '双纸', needPapers: 2 },
-];
-
-let selectedPaperIds = ['red'];
-let selectedForm = null;
-
-const formInfo = (key) => FORMS.find(f => f.key === key) || null;
-const paperInfo = (id) => PAPERS.find(p => p.id === id) || PAPERS[0];
-
+// ---- 8. 极简就地折纸系统（与 placementUX.js 纯状态机绑定，零确定按钮！） ----
 function removeSlot(chNum, spotId, refund = false) {
   const sl = slotsByCh[chNum]?.[spotId];
   if (!sl) return;
-  if (refund && sl.paperIds) {
+  if (refund && !sl.refunded && sl.paperIds) {
+    sl.refunded = true;
     for (const pid of sl.paperIds) paperPouch[pid] = (paperPouch[pid] || 0) + 1;
   }
   if (sl.group) {
@@ -1692,23 +1811,6 @@ function removeSlot(chNum, spotId, refund = false) {
   }
   slotsByCh[chNum][spotId] = null;
   syncChimneyAnchor(chNum, spotId);
-}
-
-function getAvailablePouch(replacingSlot = null) {
-  const avail = { ...paperPouch };
-  if (replacingSlot && replacingSlot.paperIds) {
-    for (const pid of replacingSlot.paperIds) avail[pid] = (avail[pid] || 0) + 1;
-  }
-  return avail;
-}
-
-function ensureSelectedPapersAvailable(replacingSlot = null) {
-  const avail = getAvailablePouch(replacingSlot);
-  selectedPaperIds = selectedPaperIds.filter(pid => (avail[pid] || 0) > 0);
-  if (!selectedPaperIds.length) {
-    const firstAvail = PAPERS.find(p => (avail[p.id] || 0) > 0);
-    if (firstAvail) selectedPaperIds = [firstAvail.id];
-  }
 }
 
 function evaluatePlacement(formKey, papers, spotId) {
@@ -1938,7 +2040,7 @@ function finalizeSlotFold(chNum, spotId) {
     if (sl.formKey === 'lantern' || sl.formKey === 'house') {
       H.mixMood(meta.moodA, meta.moodB, moodBlendCurrent);
     }
-    renderTrayUI();
+    renderPlacementUI();
     updateSpotRingVisuals();
   }
 }
@@ -1977,91 +2079,56 @@ function startFoldAtSpot(chNum, spotId, formKey, paperIds, initialP = 0, autoPla
     sounds: [false, false, false],
     eval: null,
   };
-
-  userCameraOverride = true;
-  camGoal.tx = spot.x * 0.72;
-  camGoal.tz = spot.z * 0.65 - 1.5;
-  camGoal.dist = Math.min(camGoal.dist, 54);
-  camGoal.pitch = 42;
+  // 不强制抢夺相机！让玩家始终保有整本立体书的舒展视角
 }
 
-function selectSpot(spotId, focusCam = false) {
-  if (bookPhase !== 'chapter') return;
-  const changed = spotId !== selectedSpotId;
-  selectedSpotId = spotId;
-  if (changed) {
-    selectedForm = null;
-    ensureSelectedPapersAvailable();
-    if (selectedPaperIds.length > 1) selectedPaperIds = [selectedPaperIds[0]];
-  }
-  updateSpotRingVisuals();
-  renderTrayUI();
-  if (focusCam) {
-    const s = curMeta().spots[spotId];
-    if (s) {
-      userCameraOverride = true;
-      camGoal.tx = s.x; camGoal.tz = s.z;
-      camGoal.dist = Math.min(camGoal.dist, 54);
-      camGoal.pitch = 42;
-    }
-  }
-}
-
-function selectForm(formKey) {
-  if (bookPhase !== 'chapter') return;
-  selectedForm = formKey;
-  const info = formInfo(formKey);
-  const existing = curSlots()[selectedSpotId];
-  const avail = getAvailablePouch(existing);
-  ensureSelectedPapersAvailable(existing);
-  if (info && info.needPapers === 2) {
-    if (selectedPaperIds.length < 2) {
-      const partner = PAPERS.find(p => p.id !== selectedPaperIds[0] && (avail[p.id] || 0) > 0);
-      if (partner) selectedPaperIds = [selectedPaperIds[0], partner.id];
-    }
-  } else if (selectedPaperIds.length > 1) {
-    selectedPaperIds = [selectedPaperIds[selectedPaperIds.length - 1]];
-  }
-  renderTrayUI();
-}
-
-function canAffordSelected(formKey, paperIds, replacingSlot) {
-  const info = formInfo(formKey);
-  if (!info || paperIds.length < info.needPapers) return false;
-  const avail = getAvailablePouch(replacingSlot);
-  const need = {};
-  for (const pid of paperIds.slice(0, info.needPapers)) need[pid] = (need[pid] || 0) + 1;
-  return Object.entries(need).every(([pid, cnt]) => (avail[pid] || 0) >= cnt);
-}
-
-function confirmPlacement() {
-  if (bookPhase !== 'chapter' || !selectedSpotId || !selectedForm) return;
-  const info = formInfo(selectedForm);
-  const existing = curSlots()[selectedSpotId];
-  const paperIds = selectedPaperIds.slice(0, info.needPapers);
-  if (!canAffordSelected(selectedForm, paperIds, existing)) return;
-  const formToFold = selectedForm;
-  selectedForm = null;
-  startFoldAtSpot(activeChapter, selectedSpotId, formToFold, paperIds, 0, true);
-  ensureSelectedPapersAvailable();
-  if (selectedPaperIds.length > 1) selectedPaperIds = [selectedPaperIds[0]];
-  renderTrayUI();
-  updateSpotRingVisuals();
-}
-
-function reclaimSelectedSpot() {
-  if (bookPhase !== 'chapter') return;
-  const sl = curSlots()[selectedSpotId];
+function reclaimSpotAnimated(chNum, spotId) {
+  const sl = slotsByCh[chNum]?.[spotId];
   if (!sl || sl.removing) return;
   sl.removing = true;
   sl.target = 0;
   sl.auto = true;
-  syncChimneyAnchor(activeChapter, selectedSpotId);
+  // 立即结算退纸并标记 refunded=true，避免 0.8s 动画期间纸袋不可用及重复退纸！
+  if (!sl.refunded && sl.paperIds) {
+    sl.refunded = true;
+    for (const pid of sl.paperIds) paperPouch[pid] = (paperPouch[pid] || 0) + 1;
+  }
+  syncChimneyAnchor(chNum, spotId);
   H.recordFlap({ size: 0.4, up: false, pan: 0, distance: 1, key: 'reclaim_origami' });
-  recomputeSceneState('纸雕沿折痕收平，彩纸已退回纸袋。');
-  renderTrayUI();
-  updateSpotRingVisuals();
+  if (bookPhase === 'chapter' && chNum === activeChapter) {
+    recomputeSceneState('纸雕沿折痕收平，彩纸已退回纸袋。');
+    renderPlacementUI();
+    updateSpotRingVisuals();
+  } else {
+    renderPouchDock();
+  }
 }
+
+const placementUX = createPlacementController({
+  getChapter: () => activeChapter,
+  getSlot: (spotId) => curSlots()[spotId],
+  getPouch: () => paperPouch,
+  onPlace: (chNum, spotId, formKey, paperIds) => {
+    startFoldAtSpot(chNum, spotId, formKey, paperIds, 0, true);
+    renderPlacementUI();
+    updateSpotRingVisuals();
+  },
+  onReclaim: (chNum, spotId) => reclaimSpotAnimated(chNum, spotId),
+  onChange: (_st, reason) => {
+    // 悬停折纸或 3D 圆环时绝不重建按钮 DOM（避免吞 click 和打断 hover 动画！）
+    if (reason === 'hover_spot') {
+      updateSpotRingVisuals();
+      return;
+    }
+    if (reason === 'hover_form' || reason === 'color' || reason === 'house_mode') {
+      syncPopoverColorHighlight();
+      if (reason === 'house_mode') updatePopoverScreenPos();
+      return;
+    }
+    renderPlacementUI();
+    updateSpotRingVisuals();
+  },
+});
 
 // ---- 9. 主循环 ----
 H.onStep((t, dt) => {
@@ -2156,11 +2223,12 @@ H.onStep((t, dt) => {
             else syncChimneyAnchor(chNum, sid);
           } else if (sl.p <= 0.01 && sl.removing) {
             removeSlot(chNum, sid, true);
-            ensureSelectedPapersAvailable();
             if (bookPhase === 'chapter' && chNum === activeChapter) {
               recomputeSceneState();
-              renderTrayUI();
+              renderPlacementUI();
               updateSpotRingVisuals();
+            } else {
+              renderPouchDock();
             }
             continue;
           }
@@ -2333,158 +2401,276 @@ H.onStep((t, dt) => {
     moodBlendCurrent += (moodBlendTarget - moodBlendCurrent) * Math.min(1, stepDt * 2.4);
     H.mixMood(meta.moodA, meta.moodB, moodBlendCurrent);
   }
+
+  // 更新圆环微呼吸、3D 平铺彩纸预演与就地纸盘的 3D->2D 屏幕锚点
+  if (bookPhase === 'chapter') {
+    updateSpotRingVisuals(t);
+    updatePaperPreview3D(t);
+    updatePopoverScreenPos();
+  } else {
+    paperPreviewGroup.visible = false;
+  }
 });
 
-// ---- 10. 极简纸艺 UI（支持动态切章落点 + 实时彩纸袋余量） ----
+// ---- 10. 极简纸艺就地纸盘 UI（3D 空间锚定 + 手绘折纸线稿图标 + 左下彩纸袋徽标 + ?ux=drag 对比模式） ----
 let piano = null, musicOn = false;
-let spotButtons = {};
-const paperButtons = {};
-const formButtons = {};
 
-function rebuildSpotButtons() {
-  const spRow = document.getElementById('spot-row');
-  spRow.innerHTML = '';
-  spotButtons = {};
-  const m = curMeta();
-  for (const sid of m.order) {
-    const s = m.spots[sid];
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'spot-btn';
-    btn.innerHTML = `<span class="fb-title">${s.label}</span><span class="fb-sub">${s.role}</span>`;
-    btn.onclick = () => selectSpot(sid, true);
-    spRow.appendChild(btn);
-    spotButtons[sid] = btn;
+const ORIGAMI_SVG = {
+  umbrella: '<svg class="origami-icon" viewBox="0 0 28 28"><path d="M4 15 Q14 4 24 15 Z"/><path d="M14 7 V22 Q14 25 11 24"/></svg>',
+  boat:     '<svg class="origami-icon" viewBox="0 0 28 28"><path d="M3 17 H25 L21 22 H7 Z"/><path d="M8 17 L14 6 L20 17"/></svg>',
+  lantern:  '<svg class="origami-icon" viewBox="0 0 28 28"><rect x="8" y="8" width="12" height="14" rx="2"/><path d="M11 8 V5 H17 V8"/><path d="M11 22 V24 H17 V22"/><circle cx="14" cy="15" r="2.2"/></svg>',
+  crane:    '<svg class="origami-icon" viewBox="0 0 28 28"><path d="M4 19 L12 12 L24 9 L16 17 L20 22 L11 18 Z"/><path d="M12 12 L8 6 L15 11"/></svg>',
+  house:    '<svg class="origami-icon" viewBox="0 0 28 28"><path d="M4 14 L14 6 L24 14"/><path d="M7 13 V23 H21 V13"/><rect x="12" y="17" width="4" height="6"/></svg>',
+};
+
+function updatePaperPreview3D(t) {
+  const meta = curMeta();
+  const st = placementUX.state;
+  const spec = placementUX.getPreviewSpec();
+  const isFreeDrag = st.mode === 'dragging' && !spec && dragWorldPos && st.draggingForm;
+
+  if (!spec && !isFreeDrag) {
+    paperPreviewGroup.visible = false;
+    return;
   }
-}
 
-function initTrayButtons() {
-  rebuildSpotButtons();
-
-  const swRow = document.getElementById('swatch-row');
-  PAPERS.forEach(p => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `swatch-btn ${p.cls}`;
-    btn.innerHTML = `<span class="sw-name">${p.name}</span><span class="sw-meta">${p.meta} · ×2</span>`;
-    btn.onclick = () => {
-      if (bookPhase !== 'chapter') return;
-      const existing = curSlots()[selectedSpotId];
-      const avail = getAvailablePouch(existing);
-      if ((avail[p.id] || 0) <= 0) return;
-      const needTwo = formInfo(selectedForm)?.needPapers === 2;
-      if (needTwo) {
-        const idx = selectedPaperIds.indexOf(p.id);
-        if (idx >= 0) { if (selectedPaperIds.length > 1) selectedPaperIds.splice(idx, 1); }
-        else { if (selectedPaperIds.length >= 2) selectedPaperIds.shift(); selectedPaperIds.push(p.id); }
-      } else {
-        selectedPaperIds = [p.id];
-      }
-      renderTrayUI();
-    };
-    swRow.appendChild(btn);
-    paperButtons[p.id] = btn;
-  });
-
-  const fRow = document.getElementById('form-row');
-  FORMS.forEach(f => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'form-btn';
-    btn.innerHTML = `<span class="fb-title">${f.label}</span><span class="fb-sub">${f.sub}</span>`;
-    btn.onclick = () => selectForm(f.key);
-    fRow.appendChild(btn);
-    formButtons[f.key] = btn;
-  });
-}
-
-function renderTrayUI() {
-  const m = curMeta();
-  const curSpot = m.spots[selectedSpotId] || m.spots[m.order[0]];
-  const curSlot = curSlots()[curSpot.id];
-  const hasPlaced = Boolean(curSlot && !curSlot.removing);
-  const isFoldingNow = Boolean(curSlot && curSlot.auto && curSlot.target === 1 && !curSlot.completed);
-  const activeForm = formInfo(selectedForm);
-  const needTwo = activeForm?.needPapers === 2;
-
-  const guideEl = document.getElementById('guide-msg');
-  if (isFoldingNow) {
-    guideEl.textContent = `正在「${curSpot.label}」折出${formInfo(curSlot.formKey)?.label || '纸雕'}…`;
-  } else if (activeForm) {
-    const affordable = canAffordSelected(selectedForm, selectedPaperIds, curSlot);
-    guideEl.textContent = !affordable
-      ? '纸袋中该彩纸不足，请换一张彩纸或收回已放折纸'
-      : (hasPlaced ? `点「替换」，在「${curSpot.label}」换折${activeForm.label}` : `点「确定」，在「${curSpot.label}」折出${activeForm.label}`);
-  } else if (activeChapter === 1) {
-    if (bothGoalsCelebrated) {
-      guideEl.textContent = '第一章已圆满！点右下角「翻往第二章」继续旅程，或收回彩纸带去下一章';
-    } else if (hasPlaced) {
-      const placedName = formInfo(curSlot.formKey)?.label || '折纸';
-      guideEl.textContent = (selectedSpotId === 'fox' && !bridgeGoalDone)
-        ? `「小狐狸旁」已放${placedName} · 下一步点「断桥溪面」折纸船，或点「溪畔空地」双纸折小屋`
-        : `「${curSpot.label}」已放${placedName} · 点其他圆环放新折纸，或收回替换`;
-    } else if (selectedSpotId === 'fox') {
-      guideEl.textContent = '「小狐狸旁」· 折把纸伞或纸灯替它避雨，再点「确定」';
-    } else if (selectedSpotId === 'brook') {
-      guideEl.textContent = '「断桥溪面」· 折艘纸船载小狐狸渡河，再点「确定」';
-    } else {
-      guideEl.textContent = '「溪畔空地」· 可双纸合折小屋（同时修桥+避雨），或自由造景';
+  let px, pz, yaw, paperIds;
+  if (spec) {
+    const sp = meta.spots[spec.spotId];
+    const existing = curSlots()[spec.spotId];
+    // 如果落点已有折纸且用户尚未悬停新折纸，不铺平纸盖住已有纸雕
+    if (existing && !existing.removing && !spec.isHover) {
+      paperPreviewGroup.visible = false;
+      return;
     }
+    px = sp.x; pz = sp.z; yaw = sp.yaw;
+    paperIds = spec.paperIds;
   } else {
-    // 第二章动态引导（凸显 掀折页 + 折纸 + 拉纸舌 连锁乐趣！）
-    if (ch2Celebrated) {
-      guideEl.textContent = '第二章已圆满！大风车欢快旋转，你还可以翻回第一章欣赏留下的纸雕';
-    } else if (!ch2World.isFlapOpen()) {
-      guideEl.textContent = '① 先直接点击磨坊前的「枯枝小折页」掀开清理齿轮（暗格藏有彩纸！）';
-    } else if (!ch2HasSail) {
-      guideEl.textContent = '② 齿轮畅通！选「风车塔旁」折一只纸鹤或纸伞补齐风帆，再拉书边红纸舌';
-    } else if (!ch2MillPowered) {
-      guideEl.textContent = '③ 风帆就位！按住或点击右页边缘伸出的「红色纸舌」向右拉动启动大风车！';
-    } else if (!ch2OvenWarmed) {
-      guideEl.textContent = '④ 风车转起来了！选「烤炉石阶」放一盏纸灯或暖红纸折纸烘暖烤炉';
-    } else {
-      guideEl.textContent = `已选「${curSpot.label}」· 挑一件折纸后点「确定」`;
+    px = dragWorldPos.x; pz = dragWorldPos.z; yaw = 0;
+    paperIds = pickSmartPapers({
+      chapter: activeChapter, spotId: meta.order[0], formKey: st.draggingForm,
+      preferredColorId: st.preferredColorId, paperPouch
+    });
+    if (!paperIds) {
+      paperPreviewGroup.visible = false;
+      return;
     }
   }
 
-  document.getElementById('spot-status').textContent = hasPlaced ? `已放 ${formInfo(curSlot.formKey)?.label || ''}` : curSpot.role;
-  document.getElementById('paper-hint').textContent = needTwo ? '选 2 张' : '选 1 张';
+  const py = bookRig.pageHeight(px, meta.spread) + 0.04;
+  const slope = bookRig.pageSlope(px, meta.spread) * 0.85;
+  paperPreviewGroup.visible = true;
+  paperPreviewGroup.position.set(px, py, pz);
+  paperPreviewGroup.rotation.order = 'ZYX';
+  paperPreviewGroup.rotation.set(0, yaw, slope);
 
-  for (const sid of m.order) {
-    const sl = curSlots()[sid];
-    const occupied = Boolean(sl && !sl.removing);
-    const btn = spotButtons[sid];
-    if (!btn) continue;
-    btn.classList.toggle('selected', sid === selectedSpotId);
-    btn.classList.toggle('occupied', occupied);
-    btn.querySelector('.fb-sub').textContent = occupied ? (formInfo(sl.formKey)?.label || '已放') : m.spots[sid].role;
+  const pulse = 1 + 0.035 * Math.sin(t * 4.5);
+  previewSheet1Mat.color.set(paperInfo(paperIds[0]).base);
+  previewSheet1.scale.set(pulse, 1, pulse);
+  if (paperIds.length >= 2) {
+    previewSheet2.visible = true;
+    previewSheet2Mat.color.set(paperInfo(paperIds[1]).base);
+    previewSheet1.rotation.y = -0.22;
+    previewSheet2.rotation.y =  0.24;
+    previewSheet2.scale.set(pulse * 0.96, 1, pulse * 0.96);
+  } else {
+    previewSheet2.visible = false;
+    previewSheet1.rotation.y = 0.08 * Math.sin(t * 2.2);
+  }
+}
+
+function updatePopoverScreenPos() {
+  const spotId = placementUX.state.openSpotId;
+  if (!spotId || bookPhase !== 'chapter') return;
+  const meta = curMeta();
+  const spot = meta.spots[spotId];
+  if (!spot) return;
+  const existing = curSlots()[spotId];
+  const hasActiveObj = Boolean(existing && !existing.removing && existing.group);
+  // 若纸雕（如乘船渡河的纸船）已移动离原圆环，弹窗精确锚定在纸雕当前位置！
+  const ax = hasActiveObj ? existing.group.position.x : spot.x;
+  const az = hasActiveObj ? existing.group.position.z : spot.z;
+  const liftY = hasActiveObj ? 2.4 : 0.65;
+  _projVec.set(ax, bookRig.pageHeight(ax, meta.spread) + liftY, az);
+  _projVec.project(H.camera);
+
+  // 锚点落入相机后方时隐藏弹窗，防止透视反镜像甩飞
+  const behindCam = _projVec.z > 1 || _projVec.z < -1;
+  spotPopoverEl.classList.toggle('offscreen', behindCam);
+  if (behindCam) return;
+
+  const sx = (_projVec.x * 0.5 + 0.5) * window.innerWidth;
+  const sy = (-_projVec.y * 0.5 + 0.5) * window.innerHeight - 18;
+  const halfW = (spotPopoverEl.offsetWidth || 316) * 0.5 + 8;
+  const popH  = (spotPopoverEl.offsetHeight || 168) + 14;
+  const minX = halfW, maxX = window.innerWidth - halfW;
+  const minY = popH,  maxY = window.innerHeight - 24;
+  const clampedX = minX > maxX ? window.innerWidth * 0.5 : Math.max(minX, Math.min(maxX, sx));
+  const clampedY = minY > maxY ? Math.max(120, window.innerHeight - 24) : Math.max(minY, Math.min(maxY, sy));
+  spotPopoverEl.style.left = `${Math.round(clampedX)}px`;
+  spotPopoverEl.style.top  = `${Math.round(clampedY)}px`;
+}
+
+function syncPopoverColorHighlight() {
+  const st = placementUX.state;
+  if (st.mode !== 'spot_menu' || !st.openSpotId) return;
+  const previewSpec = placementUX.getPreviewSpec();
+  const activePaperIds = previewSpec?.paperIds || [];
+
+  // 同步双纸小屋的「屋顶 + 墙面」槽位显示（差量更新，不重建折纸按钮 DOM！）
+  housePairBarEl.classList.toggle('hidden', !st.pendingHouse);
+  if (st.pendingHouse && st.housePaperIds.length === 2) {
+    const pRoof = paperInfo(st.housePaperIds[0]);
+    const pWall = paperInfo(st.housePaperIds[1]);
+    houseSlot0Btn.innerHTML = `<span class="pouch-dot" style="background:${pRoof.base}"></span>屋顶·${pRoof.name.slice(0, 2)}`;
+    houseSlot1Btn.innerHTML = `<span class="pouch-dot" style="background:${pWall.base}"></span>墙面·${pWall.name.slice(0, 2)}`;
+    houseSlot0Btn.classList.toggle('editing', st.houseEditIdx === 0);
+    houseSlot1Btn.classList.toggle('editing', st.houseEditIdx === 1);
+    popColorLabelEl.textContent = st.houseEditIdx === 0 ? '选屋顶纸' : '选墙面纸';
+  } else {
+    popColorLabelEl.textContent = st.preferredColorId ? `指定 ${paperInfo(st.preferredColorId).name}` : '自动配纸';
   }
 
+  for (const btn of popFormsEl.children) {
+    btn.classList.toggle('house-picking', st.pendingHouse && btn.dataset.formKey === 'house');
+  }
+  for (const btn of popColorDotsEl.children) {
+    const pid = btn.dataset.colorId;
+    const isUsed = st.pendingHouse
+      ? st.housePaperIds.includes(pid)
+      : (st.preferredColorId ? (st.preferredColorId === pid) : activePaperIds.includes(pid));
+    btn.classList.toggle('active', isUsed);
+  }
+}
+
+function renderDragStripAvailability() {
+  if (UX_MODE !== 'drag') return;
+  const totalPapers = Object.values(paperPouch).reduce((a, b) => a + b, 0);
+  for (const btn of dragStripCardsEl.children) {
+    const need = Number(btn.dataset.needPapers || 1);
+    btn.disabled = totalPapers < need;
+  }
+}
+
+function renderPouchDock() {
+  pouchChipsEl.innerHTML = '';
   for (const p of PAPERS) {
     const cnt = paperPouch[p.id] || 0;
-    const btn = paperButtons[p.id];
-    btn.classList.toggle('selected', selectedPaperIds.includes(p.id));
-    btn.classList.toggle('depleted', cnt <= 0);
-    btn.querySelector('.sw-meta').textContent = `${p.meta} · ×${cnt}`;
+    const chip = document.createElement('span');
+    chip.className = `pouch-chip${cnt <= 0 ? ' depleted' : ''}`;
+    chip.title = `${p.name}（${p.meta}）剩余 ${cnt} 张`;
+    chip.innerHTML = `<span class="pouch-dot" style="background:${p.base}"></span>×${cnt}`;
+    pouchChipsEl.appendChild(chip);
+  }
+  playWhisperEl.classList.toggle('faded', placementUX.state.hasInteracted);
+  renderDragStripAvailability();
+}
+
+function renderSpotPopover() {
+  const st = placementUX.state;
+  const open = bookPhase === 'chapter' && st.mode === 'spot_menu' && Boolean(st.openSpotId);
+  spotPopoverEl.classList.toggle('open', open);
+  spotPopoverEl.setAttribute('aria-hidden', open ? 'false' : 'true');
+  spotPopoverEl.inert = !open;
+  if (!open) return;
+
+  const meta = curMeta();
+  const spot = meta.spots[st.openSpotId];
+  if (!spot) return;
+  const existing = curSlots()[spot.id];
+  const hasPlaced = Boolean(existing && !existing.removing);
+
+  popTitleEl.textContent = spot.label;
+  popRoleEl.textContent = hasPlaced ? `已放 ${formInfo(existing.formKey)?.label || ''}` : spot.role;
+  popReclaimBtn.classList.toggle('hidden', !hasPlaced);
+
+  // 5 个手绘折纸图标按钮：一点即刻落纸开折，无确定键！
+  const options = getSpotFormOptions(activeChapter, spot.id);
+  popFormsEl.innerHTML = '';
+  for (const opt of options) {
+    const papers = pickSmartPapers({
+      chapter: activeChapter,
+      spotId: spot.id,
+      formKey: opt.key,
+      preferredColorId: st.preferredColorId,
+      paperPouch,
+      replacingSlot: existing,
+    });
+    const affordable = Boolean(papers);
+    const isCurrent = hasPlaced && existing.formKey === opt.key;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.formKey = opt.key;
+    btn.className = `origami-card${opt.recommended && !hasPlaced ? ' recommended' : ''}${isCurrent ? ' current-placed' : ''}${st.pendingHouse && opt.key === 'house' ? ' house-picking' : ''}`;
+    btn.disabled = !affordable;
+    btn.innerHTML = `${opt.badge ? `<span class="origami-badge${opt.recommended ? '' : ' muted'}">${opt.badge}</span>` : ''}${ORIGAMI_SVG[opt.key] || ''}<span class="origami-name">${opt.label}</span>`;
+    btn.onmouseenter = () => placementUX.setHoveredForm(opt.key);
+    btn.onmouseleave = () => placementUX.setHoveredForm(null);
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (opt.key === 'house') placementUX.selectOrConfirmHouse(spot.id);
+      else placementUX.placeAtSpot(spot.id, opt.key);
+    };
+    popFormsEl.appendChild(btn);
   }
 
+  // 底部 4 个轻巧纸色圆点（单纸自动配纸/一键切色；双纸小屋可分别选定屋顶+墙面两张纸！）
+  const avail = getAvailablePouch(paperPouch, existing);
+  popColorDotsEl.innerHTML = '';
+  for (const p of PAPERS) {
+    const cnt = avail[p.id] || 0;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.colorId = p.id;
+    btn.className = 'color-dot-btn';
+    btn.disabled = cnt <= 0;
+    btn.title = `${p.name}（${p.meta}）可用 ${cnt} 张`;
+    btn.innerHTML = `<span class="pouch-dot" style="background:${p.base}"></span>${cnt}`;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      placementUX.setPreferredColor(p.id);
+    };
+    popColorDotsEl.appendChild(btn);
+  }
+
+  syncPopoverColorHighlight();
+  updatePopoverScreenPos();
+}
+
+function initDragStrip() {
+  if (UX_MODE !== 'drag') return;
+  dragStripCardsEl.innerHTML = '';
   for (const f of FORMS) {
-    formButtons[f.key].classList.toggle('selected', selectedForm === f.key);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.needPapers = String(f.needPapers);
+    btn.className = 'origami-card';
+    btn.innerHTML = `${f.needPapers === 2 ? '<span class="origami-badge muted">双纸</span>' : ''}${ORIGAMI_SVG[f.key] || ''}<span class="origami-name">${f.label}</span>`;
+    btn.onpointerdown = (e) => {
+      if (bookPhase !== 'chapter' || e.button !== 0 || btn.disabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      placementUX.beginDrag(f.key);
+    };
+    dragStripCardsEl.appendChild(btn);
   }
+  renderDragStripAvailability();
+}
 
-  const confirmBtn = document.getElementById('confirm-btn');
-  const affordable = activeForm ? canAffordSelected(selectedForm, selectedPaperIds, curSlot) : false;
-  confirmBtn.disabled = !activeForm || !affordable;
-  confirmBtn.textContent = hasPlaced && activeForm ? '替换' : '确定';
-
-  const reclaimBtn = document.getElementById('reclaim-btn');
-  reclaimBtn.classList.toggle('hidden', !hasPlaced);
+function renderPlacementUI() {
+  renderPouchDock();
+  renderSpotPopover();
 }
 
 // 绑定事件
 document.getElementById('open-book-btn').onclick = () => triggerOpenCover();
 document.getElementById('preface-skip-btn').onclick = () => advanceFromPreface();
 document.getElementById('toc-close-btn').onclick = () => triggerCloseBook();
+document.getElementById('pop-close-btn').onclick = (e) => { e.stopPropagation(); placementUX.dismiss(); };
+popReclaimBtn.onclick = (e) => { e.stopPropagation(); placementUX.reclaimSpot(); };
+houseSlot0Btn.onclick = (e) => { e.stopPropagation(); placementUX.setHouseEditSlot(0); };
+houseSlot1Btn.onclick = (e) => { e.stopPropagation(); placementUX.setHouseEditSlot(1); };
+houseGoBtn.onclick    = (e) => { e.stopPropagation(); placementUX.confirmPendingHouse(); };
 
 nextChapBtn.onclick = () => {
   if (bookPhase === 'chapter' && activeChapter === 1) {
@@ -2504,8 +2690,6 @@ prevChapBtn.onclick = () => {
 
 document.getElementById('toggle-world-btn').onclick = () => triggerCloseBook();
 document.getElementById('reset-cam-btn').onclick = () => { userCameraOverride = true; Object.assign(camGoal, CAM_OPEN); };
-document.getElementById('confirm-btn').onclick = () => confirmPlacement();
-document.getElementById('reclaim-btn').onclick = () => reclaimSelectedSpot();
 
 document.getElementById('music-btn').onclick = () => {
   if (!piano) piano = new FeltPianoPlayer({ mood: 'mist' });
@@ -2515,13 +2699,13 @@ document.getElementById('music-btn').onclick = () => {
 };
 
 // 初始化
-initTrayButtons();
+initDragStrip();
 setEdgePromptVisible(coverPromptEl, true);
 setEdgePromptVisible(tocHintEl, false);
 setChapterChromeActive(false);
 setAllCutoutsVisibility(false);
 syncBookState();
-renderTrayUI();
+renderPlacementUI();
 H.start();
 for (const sid of SPOT_ORDER) slotLamps[sid] = H.lampLights?.[slotLampIdx[sid]] || null;
 for (const sid of CH2_SPOT_ORDER) ch2SlotLamps[sid] = H.lampLights?.[ch2SlotLampIdx[sid]] || null;
@@ -2558,7 +2742,6 @@ if (reqPhase) {
     bookPhase = 'chapter';
     bookOpenCur = 1;
     leafTurnCur = 1;
-    selectedSpotId = curMeta().order[0];
     setEdgePromptVisible(coverPromptEl, false);
     setEdgePromptVisible(tocHintEl, false);
     document.getElementById('story-kicker').textContent = curMeta().kicker;
@@ -2572,9 +2755,8 @@ if (reqPhase) {
     if (activeChapter === 1) for (const h of worldHinges) H.fold(h, true, 0);
     else for (const h of ch2World.hinges) H.fold(h, true, 0);
     H.mixMood(curMeta().moodA, curMeta().moodB, 0);
-    rebuildSpotButtons();
     recomputeSceneState(curMeta().openingLine);
-    renderTrayUI();
+    renderPlacementUI();
     Object.assign(camGoal, CAM_OPEN);
     Object.assign(camCur, CAM_OPEN);
   }
