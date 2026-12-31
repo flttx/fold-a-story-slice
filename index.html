@@ -61,30 +61,30 @@
   }
   .edge-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
 
-  /* ---- 2. 第一章扉页（翻过目录页后短暂浮现的优雅章题） ---- */
+  /* ---- 2. 非阻塞浮现章题飘带（翻页落地同时立体景致立刻升起，无需再次点击！） ---- */
   .book-overlay {
     position: fixed; inset: 0; z-index: 20;
-    display: flex; align-items: center; justify-content: center;
-    padding: 24px;
-    pointer-events: none;
-    opacity: 0; transition: opacity 380ms ease;
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 64px 24px 0;
+    pointer-events: none !important;
+    opacity: 0; transition: opacity 420ms ease;
   }
-  .book-overlay.visible { opacity: 1; pointer-events: auto; }
+  .book-overlay.visible { opacity: 1; }
 
   .chapter-card {
-    padding: 36px 52px 32px;
+    padding: 16px 34px 15px;
     text-align: center;
-    max-width: min(500px, calc(100vw - 40px));
-    cursor: pointer;
-    transform: translateY(8px);
-    transition: transform 380ms ease;
+    max-width: min(460px, calc(100vw - 40px));
+    pointer-events: none;
+    background: rgba(246, 239, 224, 0.92);
+    transform: translateY(-10px);
+    transition: transform 420ms ease;
   }
   .book-overlay.visible .chapter-card { transform: translateY(0); }
-  .chapter-vol { font-size: 12px; letter-spacing: 0.28em; color: var(--warm); font-weight: 700; }
-  .chapter-rule { width: 56px; height: 1px; background: rgba(184,138,59,0.65); margin: 14px auto; }
-  .chapter-name { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink); }
-  .chapter-quote { margin: 14px 0 22px; font-size: 13.5px; line-height: 1.85; color: var(--ink-soft); }
-  .chapter-enter-hint { font-family: "PingFang SC", sans-serif; font-size: 11.5px; letter-spacing: 0.12em; color: var(--ink-mute); }
+  .chapter-vol { font-size: 11px; letter-spacing: 0.26em; color: var(--warm); font-weight: 700; }
+  .chapter-rule { width: 44px; height: 1px; background: rgba(184,138,59,0.65); margin: 8px auto; }
+  .chapter-name { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink); }
+  .chapter-quote { margin: 7px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--ink-soft); }
 
   /* ---- 3. 章节内顶部书签与工具栏 ---- */
   .top-strip {
@@ -239,6 +239,7 @@
   body.capture-mode .top-strip,
   body.capture-mode .fold-tray,
   body.capture-mode .edge-prompt,
+  body.capture-mode .next-page-tab,
   body.capture-mode .book-overlay { display: none !important; }
 </style>
 <script type="importmap">
@@ -261,20 +262,12 @@
     <button id="open-book-btn" class="fold-cta" type="button">翻开封面</button>
   </div>
 
-  <!-- 2. 目录态极简底部纸签（目录文字直接印在 3D 曲面书页上，无遮挡弹窗） -->
+  <!-- 2. 序言页极简底签（展示序言约 2.6 秒后自动翻开立体故事页，轻点右页可立即翻入） -->
   <div id="toc-hint" class="paper-sheet edge-prompt sleeping">
-    <div class="edge-sub">直接点击 3D 书页上的「第一章 · 雨声里的断桥」翻入故事</div>
-    <button id="toc-close-btn" class="reclaim-btn" type="button">合上书</button>
-  </div>
-
-  <!-- 3. 章节扉页（第一章 / 第二章复用） -->
-  <div id="chapter-intro-overlay" class="book-overlay" aria-hidden="true">
-    <div id="chapter-intro-card" class="paper-sheet chapter-card" role="button" tabindex="0">
-      <div id="intro-vol" class="chapter-vol">第一卷 · 第一章</div>
-      <div class="chapter-rule"></div>
-      <h2 id="intro-name" class="chapter-name">雨声里的断桥</h2>
-      <p id="intro-quote" class="chapter-quote">雨落溪谷，一只湿漉漉的小狐狸正守在断桥边。</p>
-      <div class="chapter-enter-hint">轻触进入这一页</div>
+    <div id="toc-hint-msg" class="edge-sub">正在阅读第一章序言，稍后自动翻开立体故事页…</div>
+    <div class="action-stack">
+      <button id="preface-skip-btn" class="fold-cta" type="button">立即翻开</button>
+      <button id="toc-close-btn" class="reclaim-btn" type="button">合上书</button>
     </div>
   </div>
 
@@ -293,7 +286,7 @@
 
     <div class="top-tools">
       <button id="prev-chapter-btn" class="paper-sheet paper-btn hidden" type="button">← 第一章</button>
-      <button id="back-toc-btn" class="paper-sheet paper-btn" type="button">目录</button>
+      <button id="switch-ch2-btn" class="paper-sheet paper-btn" type="button">第二章 →</button>
       <button id="reset-cam-btn" class="paper-sheet paper-btn" type="button">重置视角</button>
       <button id="toggle-world-btn" class="paper-sheet paper-btn" type="button">合上书</button>
       <button id="music-btn" class="paper-sheet paper-btn" type="button">配乐</button>

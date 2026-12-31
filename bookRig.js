@@ -20,8 +20,8 @@ const sm = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// ---- 书页拱弧高度函数（支持 Experiment A：'full' 轻拱弧全曲面 vs 'stage' 外圈拱弧+中心微平舞台） ----
-export function evalPageProfile(x, { leftRatio = 0.30, archMode = 'full' } = {}) {
+// ---- 书页拱弧高度函数（支持 Experiment A：'full' 轻拱弧全曲面 vs 'stage' 外圈拱弧+中心微平舞台，及合书->开书平滑插值 openBlend） ----
+export function evalPageProfile(x, { leftRatio = 0.30, archMode = 'full', openBlend = 1 } = {}) {
   const { halfW, boardThick, totalThick } = BOOK_DIM;
   const side = x < 0 ? -1 : 1;
   const u = Math.min(1, Math.abs(x) / halfW);
@@ -31,20 +31,23 @@ export function evalPageProfile(x, { leftRatio = 0.30, archMode = 'full' } = {})
   const edgeY = boardThick + (side < 0 ? leftThick : rightThick);
   const spineY = boardThick + Math.min(leftThick, rightThick) * 0.48 + 0.24;
 
-  let y;
+  let openY;
   if (archMode === 'stage') {
     // 外圈拱弧 + 中心微平舞台：中缝柔和落谷，页心略缓，外缘自然下垂贴合页垛
     const baseY = spineY + (edgeY - spineY) * Math.pow(u, 0.52);
     const wave = Math.sin(Math.PI * Math.pow(u, 0.72));
     const plateau = Math.pow(Math.max(0, wave), 0.62);
-    y = baseY + 0.64 * plateau;
+    openY = baseY + 0.64 * plateau;
   } else {
     // 经典 1:22 精装立体书轻拱弧全曲面
     const baseY = spineY + (edgeY - spineY) * Math.pow(u, 0.58);
     const arch = 1.06 * Math.sin(Math.PI * Math.pow(u, 0.70));
-    y = baseY + arch;
+    openY = baseY + arch;
   }
-  return y;
+  if (openBlend >= 0.999) return openY;
+  // 合书态书页紧贴于封面内衬下方 (y = 2.892 vs 内衬 2.898)，零悬浮缝隙且绝不穿帮！
+  const closedY = 0.04 + boardThick + totalThick - 0.038;
+  return closedY + (openY - closedY) * openBlend;
 }
 
 export function evalPageSlope(x, opts) {
@@ -277,6 +280,31 @@ function makeInsideBoardTexture(THREE, isFront = true) {
   return tex;
 }
 
+// ---- 2b. 翻开封面时附着于首页正面的素雅棉纸衬页（Flyleaf，自然过渡到左页藏书票） ----
+function makeFlyleafTexture(THREE) {
+  const W = 512, H = 680;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const rnd = P2.rng(709);
+  g.fillStyle = '#efe5d0';
+  g.fillRect(0, 0, W, H);
+  const bg = g.createRadialGradient(W * 0.5, H * 0.5, 40, W * 0.5, H * 0.5, W * 0.82);
+  bg.addColorStop(0, 'rgba(255, 251, 240, 0.35)');
+  bg.addColorStop(1, 'rgba(182, 154, 114, 0.22)');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 1200; i++) {
+    g.fillStyle = i % 2 === 0 ? 'rgba(130,104,74,0.03)' : 'rgba(255,252,244,0.04)';
+    g.fillRect(rnd() * W, rnd() * H, 2 + rnd() * 4, 1.3);
+  }
+  g.strokeStyle = 'rgba(150, 118, 72, 0.26)';
+  g.lineWidth = 1.6;
+  g.strokeRect(32, 36, W - 64, H - 72);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 // ---- 3. 暖棕皮质书脊贴图（5 道楞筋 + 烫金脊名） ----
 function makeSpineTexture(THREE) {
   const W = 256, H = 1024;
@@ -443,21 +471,18 @@ function makeWarmBrassEnvMap(THREE, renderer) {
   return rt.texture;
 }
 
-// ---- 6. 温润棉纸手绘目录页（直接画在 3D 曲面书页上！支持多章解锁与悬停高亮） ----
-export const TOC_CH1_UV_BOX = { u0: 0.10, u1: 0.90, v0: 0.675, v1: 0.765 };
-export const TOC_CH2_UV_BOX = { u0: 0.10, u1: 0.90, v0: 0.585, v1: 0.672 };
-
-function paintTocPageCanvas(canvas, side, hoveredCh = 0, ch2Unlocked = false) {
+// ---- 6. 温润棉纸手绘扉页与章节序言页（纯绘本排版，零网页按钮！打开封面与切章时展示序言后自动翻入立体页） ----
+function paintPrefaceSpreadCanvas(canvas, chapterNum, side) {
   const W = canvas.width, H = canvas.height;
   const g = canvas.getContext('2d');
-  const rnd = P2.rng(side === 'left' ? 701 : 702);
+  const rnd = P2.rng(chapterNum * 100 + (side === 'left' ? 71 : 72));
 
   // 温润棉纸底色
   g.fillStyle = '#f3ead6';
   g.fillRect(0, 0, W, H);
   // 边缘微暖泛旧光晕
   const bg = g.createRadialGradient(W * 0.5, H * 0.46, W * 0.15, W * 0.5, H * 0.5, W * 0.86);
-  bg.addColorStop(0, 'rgba(255, 251, 242, 0.42)');
+  bg.addColorStop(0, 'rgba(255, 251, 242, 0.44)');
   bg.addColorStop(0.72, 'rgba(235, 222, 196, 0.10)');
   bg.addColorStop(1, 'rgba(182, 152, 110, 0.28)');
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
@@ -484,112 +509,164 @@ function paintTocPageCanvas(canvas, side, hoveredCh = 0, ch2Unlocked = false) {
   g.lineWidth = 1.4;
   g.strokeRect(70, 76, W - 140, H - 152);
 
+  const cx = W * 0.5;
+  g.textAlign = 'center';
+
   if (side === 'left') {
-    // 左页：典雅藏书票与书名扉页
-    const cx = W * 0.5;
-    g.strokeStyle = 'rgba(176, 132, 62, 0.55)';
-    g.lineWidth = 1.6;
-    g.beginPath(); g.moveTo(cx - 120, 198); g.lineTo(cx + 120, 198); g.moveTo(cx - 120, 242); g.lineTo(cx + 120, 242); g.stroke();
-    g.fillStyle = '#a87d38';
-    g.font = '24px Georgia, serif'; g.textAlign = 'center';
-    g.fillText('E X   L I B R I S', cx, 228);
+    if (chapterNum === 1) {
+      // 第一章左页：典雅藏书票与书名扉页
+      g.strokeStyle = 'rgba(176, 132, 62, 0.55)';
+      g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(cx - 120, 198); g.lineTo(cx + 120, 198); g.moveTo(cx - 120, 242); g.lineTo(cx + 120, 242); g.stroke();
+      g.fillStyle = '#a87d38';
+      g.font = '24px Georgia, serif';
+      g.fillText('E X   L I B R I S', cx, 228);
 
-    // 手绘折纸星舟徽章
-    g.save(); g.translate(cx, 446);
-    g.strokeStyle = 'rgba(176, 132, 62, 0.58)'; g.lineWidth = 2.2;
-    g.beginPath(); g.arc(0, 0, 108, 0, Math.PI * 2); g.stroke();
-    g.fillStyle = 'rgba(191, 84, 56, 0.14)';
-    g.beginPath(); g.arc(0, 0, 96, 0, Math.PI * 2); g.fill();
-    // 线稿纸船
-    g.strokeStyle = '#9c4b32'; g.lineWidth = 3.2; g.lineJoin = 'round';
-    g.beginPath();
-    g.moveTo(-62, 22); g.lineTo(62, 22); g.lineTo(38, 52); g.lineTo(-38, 52); g.closePath(); g.stroke();
-    g.beginPath();
-    g.moveTo(-36, 22); g.lineTo(0, -56); g.lineTo(36, 22); g.stroke();
-    g.fillStyle = '#b88a3b'; g.font = '26px serif'; g.fillText('✦', 0, -68);
-    g.restore();
+      // 手绘折纸星舟徽章
+      g.save(); g.translate(cx, 446);
+      g.strokeStyle = 'rgba(176, 132, 62, 0.58)'; g.lineWidth = 2.2;
+      g.beginPath(); g.arc(0, 0, 108, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = 'rgba(191, 84, 56, 0.14)';
+      g.beginPath(); g.arc(0, 0, 96, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#9c4b32'; g.lineWidth = 3.2; g.lineJoin = 'round';
+      g.beginPath();
+      g.moveTo(-62, 22); g.lineTo(62, 22); g.lineTo(38, 52); g.lineTo(-38, 52); g.closePath(); g.stroke();
+      g.beginPath();
+      g.moveTo(-36, 22); g.lineTo(0, -56); g.lineTo(36, 22); g.stroke();
+      g.fillStyle = '#b88a3b'; g.font = '26px serif'; g.fillText('✦', 0, -68);
+      g.restore();
 
-    g.fillStyle = '#2f231a';
-    g.font = 'bold 76px "Songti SC", "Noto Serif SC", Georgia, serif';
-    g.fillText('纸 间 微 光', cx, 676);
+      g.fillStyle = '#2f231a';
+      g.font = 'bold 76px "Songti SC", "Noto Serif SC", Georgia, serif';
+      g.fillText('纸 间 微 光', cx, 676);
 
-    g.fillStyle = '#8b7762';
-    g.font = '21px Georgia, serif';
-    g.fillText('GLIMMERS BETWEEN THE PAGES', cx, 728);
+      g.fillStyle = '#8b7762';
+      g.font = '21px Georgia, serif';
+      g.fillText('GLIMMERS BETWEEN THE PAGES', cx, 728);
 
-    g.fillStyle = '#5c4b3d';
-    g.font = '32px "Songti SC", "Noto Serif SC", serif';
-    g.fillText('折起一页纸，', cx, 884);
-    g.fillText('便点亮林间一处微光。', cx, 944);
+      g.fillStyle = '#5c4b3d';
+      g.font = '32px "Songti SC", "Noto Serif SC", serif';
+      g.fillText('折起一页纸，', cx, 884);
+      g.fillText('便点亮林间一处微光。', cx, 944);
 
-    g.fillStyle = '#95826d';
-    g.font = '24px "Songti SC", serif';
-    g.fillText('第一卷 · 林间雨季', cx, 1190);
-  } else {
-    // 右页：直接可点击的 3D 手绘目录页
-    const cx = W * 0.5;
-    g.fillStyle = '#2f231a';
-    g.textAlign = 'center';
-    g.font = 'bold 46px "Songti SC", "Noto Serif SC", serif';
-    g.fillText('目   录', cx, 206);
-    g.strokeStyle = 'rgba(150, 118, 72, 0.42)';
-    g.lineWidth = 2;
-    g.beginPath(); g.moveTo(140, 246); g.lineTo(W - 140, 246); g.stroke();
+      g.fillStyle = '#95826d';
+      g.font = '24px "Songti SC", serif';
+      g.fillText('第一卷 · 林间雨季', cx, 1190);
+    } else {
+      // 第二章左页：秋日间奏诗笺（蒲公英细线插画）
+      g.fillStyle = '#a87d38';
+      g.font = '24px Georgia, serif';
+      g.fillText('I N T E R L U D E', cx, 232);
+      g.strokeStyle = 'rgba(176, 132, 62, 0.45)';
+      g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(cx - 110, 260); g.lineTo(cx + 110, 260); g.stroke();
 
-    const chapters = [
-      { id: 1, num: '第一章', title: '雨声里的断桥', unlocked: true,        page: '01' },
-      { id: 2, num: '第二章', title: '停转的蒲公英磨坊', unlocked: ch2Unlocked, page: '03' },
-      { id: 3, num: '第三章', title: '雾湖与纸灯渡口', unlocked: false,       page: '05' },
-      { id: 4, num: '第四章', title: '萤火松林',       unlocked: false,       page: '07' },
-      { id: 5, num: '第五章', title: '落雪山脊',       unlocked: false,       page: '09' },
-      { id: 6, num: '第六章', title: '星河纸舟',       unlocked: false,       page: '11' },
-    ];
-
-    chapters.forEach((ch, idx) => {
-      const y = 398 + idx * 124;
-      const isHov = ch.unlocked && hoveredCh === ch.id;
-      if (ch.unlocked) {
-        const bx = 112, by = y - 62, bw = W - 224, bh = 96;
-        g.fillStyle = isHov ? 'rgba(205, 96, 62, 0.22)' : 'rgba(205, 96, 62, 0.10)';
-        g.fillRect(bx, by, bw, bh);
-        g.strokeStyle = isHov ? '#b8482b' : 'rgba(184, 72, 43, 0.54)';
-        g.lineWidth = isHov ? 3.5 : 2.1;
-        g.strokeRect(bx, by, bw, bh);
-
-        g.fillStyle = isHov ? '#9f381f' : '#bf5438';
-        g.fillRect(W - 222, y - 34, 86, 40);
-        g.fillStyle = '#fbf4e4';
-        g.textAlign = 'center';
-        g.font = 'bold 24px "PingFang SC", sans-serif';
-        g.fillText('启阅', W - 179, y - 6);
+      // 手绘蒲公英絮羽线稿
+      g.save(); g.translate(cx, 510);
+      g.strokeStyle = 'rgba(164, 122, 58, 0.55)'; g.lineWidth = 2.0;
+      g.beginPath(); g.arc(0, 0, 96, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = 'rgba(218, 174, 88, 0.14)';
+      g.beginPath(); g.arc(0, 0, 84, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#8b6343'; g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(0, 74); g.quadraticCurveTo(-8, 22, 0, -14); g.stroke();
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        g.beginPath(); g.moveTo(0, -14); g.lineTo(Math.cos(a) * 44, -14 + Math.sin(a) * 44); g.stroke();
+        g.fillStyle = '#b88a3b';
+        g.beginPath(); g.arc(Math.cos(a) * 48, -14 + Math.sin(a) * 48, 3.2, 0, Math.PI * 2); g.fill();
       }
+      g.restore();
 
-      g.textAlign = 'left';
-      g.fillStyle = ch.unlocked ? '#a94228' : '#9b8b78';
-      g.font = 'bold 28px "Songti SC", "Noto Serif SC", serif';
-      g.fillText(ch.num, 136, y);
+      g.fillStyle = '#5c4b3d';
+      g.font = '32px "Songti SC", "Noto Serif SC", serif';
+      g.fillText('每一阵拂过纸页的风，', cx, 780);
+      g.fillText('都会把微光带往下一片山坡。', cx, 844);
 
-      g.fillStyle = ch.unlocked ? '#2b1f16' : '#8b7b69';
-      g.font = ch.unlocked ? 'bold 38px "Songti SC", "Noto Serif SC", serif' : '34px "Songti SC", "Noto Serif SC", serif';
-      g.fillText(ch.title, 256, y + 2);
-
-      if (!ch.unlocked) {
-        g.fillStyle = '#a89987';
-        g.textAlign = 'right';
-        g.font = '24px Georgia, serif';
-        g.fillText('待续', W - 138, y);
-      }
-      g.strokeStyle = 'rgba(120, 96, 68, 0.16)';
-      g.lineWidth = 1.4;
-      g.beginPath(); g.moveTo(136, y + 46); g.lineTo(W - 136, y + 46); g.stroke();
-    });
-
-    g.textAlign = 'center';
-    g.fillStyle = hoveredCh ? '#9f381f' : '#8c7863';
-    g.font = '25px "PingFang SC", sans-serif';
-    const hovName = hoveredCh === 2 ? '第二章 · 停转的蒲公英磨坊' : '第一章 · 雨声里的断桥';
-    g.fillText(hoveredCh ? `点击翻开「${hovName}」` : (ch2Unlocked ? '轻点已启封章节，翻入对应故事页' : '轻点第一章，翻开这一页的故事'), cx, 1218);
+      g.fillStyle = '#95826d';
+      g.font = '24px "Songti SC", serif';
+      g.fillText('第一卷 · 林间秋日', cx, 1190);
+    }
+    return;
   }
+
+  // 右页：纯绘本章节序言页（优雅排版 + 手绘小插画 + 静谧落款，无任何突兀按钮！）
+  const isCh1 = chapterNum === 1;
+  g.fillStyle = '#a94228';
+  g.font = 'bold 28px "Songti SC", "Noto Serif SC", serif';
+  g.fillText(isCh1 ? '第 一 章' : '第 二 章', cx, 242);
+
+  g.strokeStyle = 'rgba(176, 132, 62, 0.55)';
+  g.lineWidth = 1.8;
+  g.beginPath(); g.moveTo(cx - 110, 276); g.lineTo(cx - 22, 276); g.moveTo(cx + 22, 276); g.lineTo(cx + 110, 276); g.stroke();
+  g.fillStyle = '#b88a3b'; g.font = '20px serif'; g.fillText('✦', cx, 283);
+
+  g.fillStyle = '#2b1f16';
+  g.font = 'bold 62px "Songti SC", "Noto Serif SC", serif';
+  g.fillText(isCh1 ? '雨声里的断桥' : '停转的蒲公英磨坊', cx, 380);
+
+  // 章节手绘简笔水彩小插画
+  g.save(); g.translate(cx, 575);
+  if (isCh1) {
+    // 柔和青蓝水彩晕底 + 手绘小纸伞与细雨
+    const wg = g.createRadialGradient(0, 0, 12, 0, 0, 118);
+    wg.addColorStop(0, 'rgba(92, 138, 156, 0.24)');
+    wg.addColorStop(1, 'rgba(92, 138, 156, 0)');
+    g.fillStyle = wg; g.beginPath(); g.arc(0, 0, 118, 0, Math.PI * 2); g.fill();
+
+    g.strokeStyle = '#9c432b'; g.lineWidth = 3.2; g.lineJoin = 'round';
+    g.fillStyle = 'rgba(205, 96, 62, 0.20)';
+    g.beginPath(); g.moveTo(-76, 10); g.quadraticCurveTo(0, -68, 76, 10); g.closePath(); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(0, -32); g.lineTo(0, 62); g.quadraticCurveTo(0, 78, -16, 76); g.stroke();
+    g.strokeStyle = 'rgba(75, 126, 145, 0.65)'; g.lineWidth = 2.4; g.lineCap = 'round';
+    for (const [rx, ry] of [[-86, -42], [-54, -64], [58, -58], [88, -30], [-68, 42], [72, 36]]) {
+      g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx - 8, ry + 20); g.stroke();
+    }
+  } else {
+    // 暖金麦浪水彩晕底 + 手绘四叶小风车与蒲公英
+    const wg = g.createRadialGradient(0, 0, 12, 0, 0, 118);
+    wg.addColorStop(0, 'rgba(218, 166, 78, 0.28)');
+    wg.addColorStop(1, 'rgba(218, 166, 78, 0)');
+    g.fillStyle = wg; g.beginPath(); g.arc(0, 0, 118, 0, Math.PI * 2); g.fill();
+
+    g.strokeStyle = '#7c5334'; g.lineWidth = 3.0; g.lineJoin = 'round';
+    g.fillStyle = 'rgba(212, 164, 82, 0.20)';
+    g.beginPath(); g.moveTo(-34, 72); g.lineTo(-22, -8); g.lineTo(22, -8); g.lineTo(34, 72); g.closePath(); g.fill(); g.stroke();
+    // 四叶风轮
+    g.save(); g.translate(0, -14); g.rotate(0.35);
+    for (let k = 0; k < 4; k++) {
+      g.rotate(Math.PI / 2);
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -68); g.stroke();
+      g.fillStyle = 'rgba(191, 84, 56, 0.20)';
+      g.fillRect(0, -64, 24, 44);
+      g.strokeRect(0, -64, 24, 44);
+    }
+    g.restore();
+  }
+  g.restore();
+
+  // 3 行温柔故事序言
+  const lines = isCh1
+    ? [
+        '细雨落进林间溪谷，漫过了旧木桥。',
+        '老柳树下，一只系着红围巾的小狐狸，',
+        '正抖着湿漉漉的耳朵，望向对岸微光。',
+      ]
+    : [
+        '秋风停在金黄麦坡上，大风车静静垂着翼。',
+        '石砌烤炉渐渐凉透，田鼠面包师守着空篮，',
+        '等待一阵重新拂过山坡的暖风。',
+      ];
+  g.fillStyle = '#4a3b2e';
+  g.font = '32px "Songti SC", "Noto Serif SC", serif';
+  lines.forEach((line, i) => g.fillText(line, cx, 804 + i * 68));
+
+  // 底部极淡的纸页落款
+  g.strokeStyle = 'rgba(150, 118, 72, 0.30)';
+  g.lineWidth = 1.4;
+  g.beginPath(); g.moveTo(cx - 120, 1110); g.lineTo(cx + 120, 1110); g.stroke();
+  g.fillStyle = '#9a8670';
+  g.font = '24px "Songti SC", "Noto Serif SC", serif';
+  g.fillText(isCh1 ? '翻开下一页，为它折起一纸暖意……' : '翻开下一页，替山坡唤起微风……', cx, 1175);
 }
 
 // ---- 7. 温润棉纸水彩跨页贴图（第一章：水彩雨溪 + 温润棉纸画框 + 页码） ----
@@ -795,7 +872,7 @@ function buildCurvedHalfPageGeo(THREE, side, segX = 36, segZ = 8) {
   return geo;
 }
 
-function updateCurvedHalfPageGeo(geo, { leftRatio, archMode, yOffset = 0 }) {
+function updateCurvedHalfPageGeo(geo, { leftRatio, archMode, yOffset = 0, openBlend = 1 }) {
   const { side, segX, segZ } = geo.userData;
   const { halfW, z0, depth } = BOOK_DIM;
   const pos = geo.attributes.position;
@@ -808,14 +885,15 @@ function updateCurvedHalfPageGeo(geo, { leftRatio, archMode, yOffset = 0 }) {
       const ux = ix / segX;
       // side < 0: ux=0 -> -halfW, ux=1 -> 0; side > 0: ux=0 -> 0, ux=1 -> +halfW
       const x = side < 0 ? (-halfW + ux * halfW) : (ux * halfW);
-      const y = evalPageProfile(x, { leftRatio, archMode }) + yOffset;
+      const y = evalPageProfile(x, { leftRatio, archMode, openBlend }) + yOffset;
       const vi = iz * cols + ix;
       pos.setXYZ(vi, x, y, z);
 
-      // 书脊中缝柔和暖色 AO（不发黑，温暖纸页互照感）
+      // 书脊中缝柔和暖色 AO（随翻开程度平滑渐深，合书态平直无生硬暗带）
       const uFromSpine = Math.abs(x) / halfW;
-      const ao = 0.80 + 0.20 * sm(0.0, 0.16, uFromSpine);
-      col.setXYZ(vi, ao, ao * 0.985, ao * 0.96);
+      const openAo = 0.80 + 0.20 * sm(0.0, 0.16, uFromSpine);
+      const ao = 1.0 + (openAo - 1.0) * openBlend;
+      col.setXYZ(vi, ao, ao * 0.985 + (1 - openBlend) * 0.015, ao * 0.96 + (1 - openBlend) * 0.04);
     }
   }
   pos.needsUpdate = true;
@@ -856,7 +934,7 @@ function buildPageStackGeo(THREE, side, segX = 28) {
   return geo;
 }
 
-function updatePageStackGeo(geo, { leftRatio, archMode }) {
+function updatePageStackGeo(geo, { leftRatio, archMode, openBlend = 1, heightScale = 1 }) {
   const { side, segX } = geo.userData;
   const { halfW, z0, z1, boardThick } = BOOK_DIM;
   const pos = geo.attributes.position;
@@ -864,8 +942,9 @@ function updatePageStackGeo(geo, { leftRatio, archMode }) {
   const cols = segX + 1;
   // 严密落在硬壳顶面之上（boardThick + 0.055），不再插进硬壳产生闪烁！
   const yBot = boardThick + 0.055;
-  // 真实摊开精装书外斜阶梯书口扇面（底层比顶页多外伸约 0.58 单位，告别垂直豆腐块！）
-  const fanOut = 0.58;
+  // 合书态垂直平齐、展开态平滑舒展为外斜阶梯书口扇面（彻底告别硬切换！）
+  const fanOut = 0.58 * openBlend;
+  const zFan   = 0.14 * openBlend;
 
   const bOff = cols * 2;
   for (let i = 0; i < cols; i++) {
@@ -873,16 +952,17 @@ function updatePageStackGeo(geo, { leftRatio, archMode }) {
     const xTop = side < 0 ? (-halfW + t * halfW) : (t * halfW);
     const u = Math.abs(xTop) / halfW;
     const xBot = xTop + side * fanOut * u * u;
-    const yTop = evalPageProfile(xTop, { leftRatio, archMode }) - 0.015;
+    const rawTop = evalPageProfile(xTop, { leftRatio, archMode, openBlend }) - 0.015;
+    const yTop = yBot + Math.max(0.01, rawTop - yBot) * heightScale;
     const vScale = Math.max(0.28, (yTop - yBot) / 2.2);
 
     pos.setXYZ(i * 2,     xTop, yTop, z1);
-    pos.setXYZ(i * 2 + 1, xBot, yBot, z1 + 0.14 * u);
+    pos.setXYZ(i * 2 + 1, xBot, yBot, z1 + zFan * u);
     uv.setXY(i * 2,     t * 2, 0);
     uv.setXY(i * 2 + 1, t * 2, vScale);
 
     pos.setXYZ(bOff + i * 2,     xTop, yTop, z0);
-    pos.setXYZ(bOff + i * 2 + 1, xBot, yBot, z0 - 0.14 * u);
+    pos.setXYZ(bOff + i * 2 + 1, xBot, yBot, z0 - zFan * u);
     uv.setXY(bOff + i * 2,     t * 2, 0);
     uv.setXY(bOff + i * 2 + 1, t * 2, vScale);
   }
@@ -891,12 +971,13 @@ function updatePageStackGeo(geo, { leftRatio, archMode }) {
   const oOff = cols * 4;
   const oxTop = side * (halfW - 0.02);
   const oxBot = side * (halfW + fanOut - 0.02);
-  const yOuter = evalPageProfile(oxTop, { leftRatio, archMode }) - 0.015;
+  const rawOuter = evalPageProfile(oxTop, { leftRatio, archMode, openBlend }) - 0.015;
+  const yOuter = yBot + Math.max(0.01, rawOuter - yBot) * heightScale;
   const vOut = Math.max(0.28, (yOuter - yBot) / 2.2);
   pos.setXYZ(oOff,     oxTop, yOuter, z1);
-  pos.setXYZ(oOff + 1, oxBot, yBot,   z1 + 0.14);
+  pos.setXYZ(oOff + 1, oxBot, yBot,   z1 + zFan);
   pos.setXYZ(oOff + 2, oxTop, yOuter, z0);
-  pos.setXYZ(oOff + 3, oxBot, yBot,   z0 - 0.14);
+  pos.setXYZ(oOff + 3, oxBot, yBot,   z0 - zFan);
   uv.setXY(oOff,     0, 0);
   uv.setXY(oOff + 1, 0, vOut);
   uv.setXY(oOff + 2, 2.6, 0);
@@ -927,46 +1008,50 @@ function buildLooseSheetRibbonGeo(THREE, side, segX = 36) {
   return geo;
 }
 
-function updateLooseSheetRibbonGeo(geo, { leftRatio, archMode, layerIdx }) {
+function updateLooseSheetRibbonGeo(geo, { leftRatio, archMode, layerIdx, openBlend = 1, reveal = 1, heightScale = 1 }) {
   const { side, segX } = geo.userData;
   const { halfW, z0, z1, boardThick } = BOOK_DIM;
   const pos = geo.attributes.position;
   const cols = segX + 1;
-  const edgeY = evalPageProfile(side * halfW, { leftRatio, archMode });
+  const yBot = boardThick + 0.055;
+  const edgeY = evalPageProfile(side * halfW, { leftRatio, archMode, openBlend });
   const availH = Math.max(0.08, edgeY - (boardThick + 0.09));
   const frac = [0.22, 0.48, 0.74][layerIdx] ?? 0.5;
   const dropY = availH * frac;
-  const outX  = 0.58 * frac + 0.07;
-  const outZ  = 0.14 * frac + 0.05;
+  const outX  = (0.58 * frac + 0.07) * openBlend * reveal;
+  const outZ  = (0.14 * frac + 0.05) * openBlend * reveal;
 
   for (let i = 0; i < cols; i++) {
     const t = i / segX;
     const x0 = side < 0 ? (-halfW + t * halfW) : (t * halfW);
     const u = Math.abs(x0) / halfW;
     const xOut = x0 + side * outX * u;
-    const curl = Math.sin(u * Math.PI) * 0.024 * (layerIdx % 2 ? 1 : -0.6);
-    const y = Math.max(boardThick + 0.075, evalPageProfile(x0, { leftRatio, archMode }) - dropY * Math.pow(u, 0.45) + curl);
+    const curl = Math.sin(u * Math.PI) * 0.024 * (layerIdx % 2 ? 1 : -0.6) * openBlend * heightScale;
+    const rawY = Math.max(boardThick + 0.075, evalPageProfile(x0, { leftRatio, archMode, openBlend }) - dropY * Math.pow(u, 0.45) + curl);
+    const y = yBot + Math.max(0.008, rawY - yBot) * heightScale;
     pos.setXYZ(i * 2,     xOut, y, z1 - 0.85);
-    pos.setXYZ(i * 2 + 1, xOut, y + 0.018 * u, z1 + outZ * u);
+    pos.setXYZ(i * 2 + 1, xOut, y + 0.018 * u * reveal * heightScale, z1 + outZ * u);
   }
   const o = cols * 2;
   const xEdge = side * (halfW + outX);
-  const yEdge = Math.max(boardThick + 0.075, edgeY - dropY);
+  const rawEdge = Math.max(boardThick + 0.075, edgeY - dropY);
+  const yEdge = yBot + Math.max(0.008, rawEdge - yBot) * heightScale;
   pos.setXYZ(o,     xEdge - side * 0.75, yEdge, z0 - outZ);
-  pos.setXYZ(o + 1, xEdge,               yEdge + 0.018, z0 - outZ);
+  pos.setXYZ(o + 1, xEdge,               yEdge + 0.018 * reveal * heightScale, z0 - outZ);
   pos.setXYZ(o + 2, xEdge - side * 0.75, yEdge, z1 + outZ);
-  pos.setXYZ(o + 3, xEdge,               yEdge + 0.018, z1 + outZ);
+  pos.setXYZ(o + 3, xEdge,               yEdge + 0.018 * reveal * heightScale, z1 + outZ);
 
   pos.needsUpdate = true;
   geo.computeVertexNormals();
 }
 
-// ---- 9. 柔性曲面翻页网格（250gsm 艺术纸真实弯曲弧度 + 纸角轻微领跑滞后） ----
+// ---- 9. 柔性曲面翻页网格（250gsm 艺术纸真实弯曲弧度 + 与摊开书页完全一致的中缝顶点色 AO） ----
 function buildDeformableLeafGeo(THREE, segX = 36, segZ = 10) {
   const geo = new THREE.BufferGeometry();
   const cols = segX + 1, rows = segZ + 1;
   const pos = new Float32Array(cols * rows * 3);
   const uv = new Float32Array(cols * rows * 2);
+  const col = new Float32Array(cols * rows * 3);
   const idx = [];
   for (let iz = 0; iz < rows; iz++) {
     const vz = iz / segZ;
@@ -975,6 +1060,7 @@ function buildDeformableLeafGeo(THREE, segX = 36, segZ = 10) {
       const vi = iz * cols + ix;
       uv[vi * 2] = ux;
       uv[vi * 2 + 1] = 1 - vz;
+      col[vi * 3] = col[vi * 3 + 1] = col[vi * 3 + 2] = 1;
     }
   }
   for (let iz = 0; iz < segZ; iz++) {
@@ -985,6 +1071,7 @@ function buildDeformableLeafGeo(THREE, segX = 36, segZ = 10) {
   }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.userData = { segX, segZ };
   return geo;
@@ -995,6 +1082,8 @@ function updateDeformableLeaf(frontGeo, backGeo, turnT, { leftRatio, archMode })
   const { halfW, z0, depth } = BOOK_DIM;
   const fPos = frontGeo.attributes.position;
   const bPos = backGeo.attributes.position;
+  const fCol = frontGeo.attributes.color;
+  const bCol = backGeo.attributes.color;
   const cols = segX + 1, rows = segZ + 1;
 
   // 平滑翻页相位：内侧书脊先行，外缘书口拖后形成优雅 C/S 形弯曲纸弧；右下角略微领跑像手指翻页！
@@ -1008,10 +1097,8 @@ function updateDeformableLeaf(frontGeo, backGeo, turnT, { leftRatio, archMode })
 
     for (let ix = 0; ix < cols; ix++) {
       const u = ix / segX; // 0 = 书脊, 1 = 书口外缘
-      // 纸张沿宽度 u 的滞后相位
       const localT = Math.min(1, Math.max(0, turnT * 1.18 - u * 0.18 + cornerLead * u));
       const theta = sm(0, 1, localT) * Math.PI;
-      // 书页原本的拱弧基高 + 翻动中段空气托起的柔和弹性弯拱
       const r = u * halfW;
       const rightH = evalPageProfile(r, { leftRatio, archMode });
       const leftH  = evalPageProfile(-r, { leftRatio, archMode });
@@ -1023,16 +1110,84 @@ function updateDeformableLeaf(frontGeo, backGeo, turnT, { leftRatio, archMode })
       const y = spineY + Math.sin(theta) * r * 0.94 + baseLift + curlBump;
       const vi = iz * cols + ix;
 
-      // 正反两面微偏 0.03 厚度，彻底避免翻页双面 z-fighting
+      const thickOff = 0.025 * (0.2 + 0.8 * liftBell);
       const nx = -Math.sin(theta), ny = Math.cos(theta);
-      fPos.setXYZ(vi, x + nx * 0.025, y + ny * 0.025, z);
-      // 背面网格（翻转后朝上，UV 水平镜像以正向阅读）
+      fPos.setXYZ(vi, x + nx * thickOff, y + ny * thickOff, z);
       const bVi = iz * cols + (segX - ix);
-      bPos.setXYZ(bVi, x - nx * 0.025, y - ny * 0.025, z);
+      bPos.setXYZ(bVi, x - nx * thickOff, y - ny * thickOff, z);
+
+      // 与摊开静页完全一致的中缝 AO，落平瞬间零明暗跳变！
+      const ao = 0.80 + 0.20 * sm(0.0, 0.16, u);
+      const aoK = 1 - liftBell * 0.65;
+      const cR = 1 + (ao - 1) * aoK;
+      const cG = 1 + (ao * 0.985 - 1) * aoK;
+      const cB = 1 + (ao * 0.96 - 1) * aoK;
+      fCol.setXYZ(vi, cR, cG, cB);
+      bCol.setXYZ(bVi, cR, cG, cB);
     }
   }
-  fPos.needsUpdate = true;
-  bPos.needsUpdate = true;
+  fPos.needsUpdate = bPos.needsUpdate = true;
+  fCol.needsUpdate = bCol.needsUpdate = true;
+  frontGeo.computeVertexNormals();
+  backGeo.computeVertexNormals();
+}
+
+// 开合封面专用的柔性扉页展开几何（锚点同步封面内侧间隙，绝不穿入封面环衬/硬壳板，落定瞬间像素级交接给 spreadLeftMesh！）
+function updateOpeningLeaf(frontGeo, backGeo, openK, { leftRatio, archMode, openBlend }) {
+  const { segX, segZ } = frontGeo.userData;
+  const { halfW, z0, depth, spineGap } = BOOK_DIM;
+  const fPos = frontGeo.attributes.position;
+  const bPos = backGeo.attributes.position;
+  const fCol = frontGeo.attributes.color;
+  const bCol = backGeo.attributes.color;
+  const cols = segX + 1, rows = segZ + 1;
+
+  const liftBell = Math.sin(Math.PI * openK);
+  const spineY = evalPageProfile(0, { leftRatio, archMode, openBlend }) + 0.004;
+  // 扉页书脊锚点在开合中段略偏向封面内侧 (+X)，与 frontCoverPivot 保持净空，落定时精确收敛至 x = 0！
+  const leafPivotX = spineGap * 0.5 * (1 - sm(0.08, 0.94, openK)) + 0.22 * liftBell * (1 - sm(0.55, 0.98, openK));
+
+  for (let iz = 0; iz < rows; iz++) {
+    const vz = iz / segZ;
+    const z = z0 + vz * depth;
+    const cornerLead = (vz - 0.5) * 0.04 * liftBell;
+
+    for (let ix = 0; ix < cols; ix++) {
+      const u = ix / segX; // 0 = 书脊, 1 = 书口外缘
+      const lag = (0.045 + 0.16 * u) * liftBell;
+      const localT = Math.min(1, Math.max(0, openK - lag + cornerLead * u));
+      const theta = localT * Math.PI;
+      const r = u * halfW;
+
+      const rightH = evalPageProfile(r,  { leftRatio, archMode, openBlend });
+      const leftH  = evalPageProfile(-r, { leftRatio, archMode, openBlend: 1 });
+      const sideBlend = sm(0.35, 0.92, openK);
+      const targetFlatY = rightH + (leftH - rightH) * sideBlend;
+      const baseLift = (targetFlatY - spineY) * (1 - liftBell * 0.88);
+      const curlBump = Math.sin(Math.PI * u) * 1.45 * liftBell;
+
+      const x = leafPivotX * (1 - u * 0.5) + Math.cos(theta) * r;
+      const y = spineY + Math.sin(theta) * r * 0.95 + baseLift + curlBump;
+      const vi = iz * cols + ix;
+
+      const thickOff = 0.014 * (0.12 + 0.88 * liftBell);
+      const nx = -Math.sin(theta), ny = Math.cos(theta);
+      fPos.setXYZ(vi, x + nx * thickOff, y + ny * thickOff, z);
+      const bVi = iz * cols + (segX - ix);
+      bPos.setXYZ(bVi, x - nx * thickOff, y - ny * thickOff, z);
+
+      // 与 spreadLeftMesh 落地时完全一致的中缝暖色 AO
+      const ao = 0.80 + 0.20 * sm(0.0, 0.16, u);
+      const aoK = sm(0.55, 1.0, openK);
+      const cR = 1 + (ao - 1) * aoK;
+      const cG = 1 + (ao * 0.985 - 1) * aoK;
+      const cB = 1 + (ao * 0.96 - 1) * aoK;
+      fCol.setXYZ(vi, cR, cG, cB);
+      bCol.setXYZ(bVi, cR, cG, cB);
+    }
+  }
+  fPos.needsUpdate = bPos.needsUpdate = true;
+  fCol.needsUpdate = bCol.needsUpdate = true;
   frontGeo.computeVertexNormals();
   backGeo.computeVertexNormals();
 }
@@ -1133,14 +1288,13 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
 
   let leftRatio = 0.14;
   let curArchMode = archMode;
-  let tocHoveredCh = 0;
-  let ch2Unlocked = false;
 
   // 材质库（全部走 papercraft paperMaterial 保持哑光纸感统一！）
   const frontTex = makeHalfLeatherCoverTextures(THREE, true);
   const backTex  = makeHalfLeatherCoverTextures(THREE, false);
   const frontInTex = makeInsideBoardTexture(THREE, true);
   const backInTex  = makeInsideBoardTexture(THREE, false);
+  const flyleafTex = makeFlyleafTexture(THREE);
   const spineTex   = makeSpineTexture(THREE);
   const edgeTex    = makePageEdgeTextures(THREE);
   const headbandTex = makeHeadbandTexture(THREE);
@@ -1346,27 +1500,27 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
     }
   }
 
-  // 合书状态下的整块平齐右侧书口（防止合书时拱弧超出平放的硬壳）
-  const closedBlockGeo = new THREE.BoxGeometry(halfW - 0.15, totalThick, depth - 0.1);
-  closedBlockGeo.translate(halfW / 2 + spineGap / 2, boardThick + totalThick / 2 + 0.04, zMid);
-  const closedBlockMesh = new THREE.Mesh(closedBlockGeo, stackEdgeMat);
-  closedBlockMesh.castShadow = true;
-  closedBlockMesh.receiveShadow = true;
-  root.add(closedBlockMesh);
-
-  // F & G. 多章通用 3D 曲面跨页（目录 / 第一章 / 第二章无缝切换） + 柔性曲面翻页活页
+  // F & G. 多章通用 3D 曲面跨页（第一章序言 / 第一章立体页 / 第二章序言 / 第二章立体页） + 柔性曲面翻页活页
   const ch1Tex = buildChapter1SpreadTextures(THREE, { C, brookX, pathX, STAGE_AT, paperSheet: H.paper.sheet });
-  const tocLeftCanvas = document.createElement('canvas'); tocLeftCanvas.width = 1024; tocLeftCanvas.height = 1380;
-  const tocRightCanvas = document.createElement('canvas'); tocRightCanvas.width = 1024; tocRightCanvas.height = 1380;
-  paintTocPageCanvas(tocLeftCanvas, 'left', 0, false);
-  paintTocPageCanvas(tocRightCanvas, 'right', 0, false);
-  const tocLeftTex  = new THREE.CanvasTexture(tocLeftCanvas);  tocLeftTex.colorSpace = THREE.SRGBColorSpace;  tocLeftTex.anisotropy = 4;
-  const tocRightTex = new THREE.CanvasTexture(tocRightCanvas); tocRightTex.colorSpace = THREE.SRGBColorSpace; tocRightTex.anisotropy = 4;
+  const makePrefaceTex = (chNum, side) => {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 1380;
+    paintPrefaceSpreadCanvas(c, chNum, side);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  };
+  const pref1LeftTex  = makePrefaceTex(1, 'left');
+  const pref1RightTex = makePrefaceTex(1, 'right');
+  const pref2LeftTex  = makePrefaceTex(2, 'left');
+  const pref2RightTex = makePrefaceTex(2, 'right');
 
   const SPREAD_TEX = {
-    toc: { left: tocLeftTex, right: tocRightTex, ratio: 0.14 },
-    ch1: { left: ch1Tex.leftTex, right: ch1Tex.rightTex, ratio: 0.30 },
-    ch2: { left: ch2Tex?.leftTex || ch1Tex.leftTex, right: ch2Tex?.rightTex || ch1Tex.rightTex, ratio: 0.46 },
+    toc:      { left: pref1LeftTex,  right: pref1RightTex, ratio: 0.14 },
+    preface1: { left: pref1LeftTex,  right: pref1RightTex, ratio: 0.14 },
+    ch1:      { left: ch1Tex.leftTex, right: ch1Tex.rightTex, ratio: 0.28 },
+    preface2: { left: pref2LeftTex,  right: pref2RightTex, ratio: 0.38 },
+    ch2:      { left: ch2Tex?.leftTex || ch1Tex.leftTex, right: ch2Tex?.rightTex || ch1Tex.rightTex, ratio: 0.48 },
   };
 
   const pageGrainNormal = H.paper.normalMap.clone();
@@ -1375,18 +1529,18 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
 
   const spreadLeftGeo  = buildCurvedHalfPageGeo(THREE, -1, 36, 8);
   const spreadRightGeo = buildCurvedHalfPageGeo(THREE,  1, 36, 8);
-  const spreadLeftMat  = paperMaterial({ map: tocLeftTex,  normalMap: pageGrainNormal, normalScale: 0.24, vertexColors: true });
-  const spreadRightMat = paperMaterial({ map: tocRightTex, normalMap: pageGrainNormal, normalScale: 0.24, vertexColors: true });
+  const spreadLeftMat  = paperMaterial({ map: pref1LeftTex,  normalMap: pageGrainNormal, normalScale: 0.24, vertexColors: true });
+  const spreadRightMat = paperMaterial({ map: pref1RightTex, normalMap: pageGrainNormal, normalScale: 0.24, vertexColors: true });
   const spreadLeftMesh  = new THREE.Mesh(spreadLeftGeo, spreadLeftMat);
   const spreadRightMesh = new THREE.Mesh(spreadRightGeo, spreadRightMat);
   spreadLeftMesh.receiveShadow = spreadRightMesh.receiveShadow = true;
   root.add(spreadLeftMesh, spreadRightMesh);
 
-  // 柔性曲面翻页活页（动态挂接前后两页贴图，支持目录<->第1章、第1章<->第2章、目录<->第2章！）
+  // 柔性曲面翻页活页（同时承担开合封面扉页自然展开与多章翻页，均带 vertexColors 与静页无缝衔接！）
   const turnFrontGeo = buildDeformableLeafGeo(THREE, 36, 10);
   const turnBackGeo  = buildDeformableLeafGeo(THREE, 36, 10);
-  const turnFrontMat = paperMaterial({ map: tocRightTex,    normalMap: pageGrainNormal, normalScale: 0.23 });
-  const turnBackMat  = paperMaterial({ map: ch1Tex.leftTex, normalMap: pageGrainNormal, normalScale: 0.24 });
+  const turnFrontMat = paperMaterial({ map: pref1RightTex,  normalMap: pageGrainNormal, normalScale: 0.23, vertexColors: true });
+  const turnBackMat  = paperMaterial({ map: ch1Tex.leftTex, normalMap: pageGrainNormal, normalScale: 0.24, vertexColors: true });
   const turnFrontMesh = new THREE.Mesh(turnFrontGeo, turnFrontMat);
   const turnBackMesh  = new THREE.Mesh(turnBackGeo, turnBackMat);
   turnFrontMesh.castShadow = turnBackMesh.castShadow = true;
@@ -1400,25 +1554,42 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
     if (mat.map !== tex) { mat.map = tex; mat.needsUpdate = true; }
   }
 
-  function rebuildPageGeometry() {
-    const opts = { leftRatio, archMode: curArchMode };
-    updateCurvedHalfPageGeo(spreadLeftGeo,  { ...opts, yOffset: 0.0 });
-    updateCurvedHalfPageGeo(spreadRightGeo, { ...opts, yOffset: 0.0 });
-    updatePageStackGeo(leftStackGeo, opts);
-    updatePageStackGeo(rightStackGeo, opts);
-    for (const ls of looseSheets) {
-      updateLooseSheetRibbonGeo(ls.geo, { ...opts, layerIdx: ls.layerIdx });
-    }
-  }
-  rebuildPageGeometry();
+  let lastOpenK = 0;
+  let lastOpenBlend = -1;
+  let lastLeftReveal = -1;
 
-  // 统一同步开合封面、动态变厚页垛与多章柔性翻页
+  function rebuildPageGeometry(openBlend = 1, leftReveal = 1) {
+    const opts = { leftRatio, archMode: curArchMode, openBlend };
+    updateCurvedHalfPageGeo(spreadLeftGeo,  { ...opts, openBlend: 1, yOffset: 0.0 });
+    updateCurvedHalfPageGeo(spreadRightGeo, { ...opts, yOffset: 0.0 });
+    updatePageStackGeo(leftStackGeo,  { ...opts, openBlend: 1, heightScale: leftReveal });
+    updatePageStackGeo(rightStackGeo, { ...opts, heightScale: 1 });
+    for (const ls of looseSheets) {
+      const isLeft = ls.side < 0;
+      const sideRev = isLeft ? leftReveal : sm(0.18, 0.88, openBlend);
+      updateLooseSheetRibbonGeo(ls.geo, {
+        ...opts,
+        openBlend: isLeft ? 1 : openBlend,
+        reveal: sideRev,
+        heightScale: isLeft ? leftReveal : 1,
+        layerIdx: ls.layerIdx
+      });
+    }
+    lastOpenBlend = openBlend;
+    lastLeftReveal = leftReveal;
+  }
+  rebuildPageGeometry(0, 0);
+
+  // 统一同步开合封面、连续舒展右页与跟随封面展开的左扉页（全程零突变、零“刷一下”闪烁！）
   function sync({
     bookPhase, bookOpenCur, leafTurnCur,
     currentSpread = 'toc', turnLowSpread = 'toc', turnHighSpread = 'ch1',
     turnVisible = false
   }) {
     const openK = sm(0, 1, bookOpenCur);
+    lastOpenK = openK;
+    const openBlend = sm(0.0, 0.86, openK);
+    const leftReveal = sm(0.76, 0.995, openK);
 
     const pivotX = spineGap / 2 - openK * spineGap;
     const closedTopY = 0.04 + boardThick + totalThick;
@@ -1427,9 +1598,13 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
     frontCoverPivot.position.set(pivotX, pivotY, zMid);
     frontCoverPivot.rotation.z = openK * Math.PI;
 
-    spineStandingGroup.visible = openK < 0.45;
-    spineStandingGroup.scale.set(1, Math.max(0.2, 1 - openK * 1.6), 1);
-    spineOpenCradle.visible = openK >= 0.38;
+    // 圆背书脊在封面掀至 80° 前平滑收拢，之后展开托脊才从 0 宽缓展接管，绝不刺穿书脊外侧！
+    const spineScaleY = Math.max(0.04, 1 - sm(0.05, 0.45, openK) * 0.96);
+    spineStandingGroup.visible = openK < 0.46;
+    spineStandingGroup.scale.set(1, spineScaleY, 1);
+    const cradleScaleX = sm(0.44, 0.72, openK);
+    spineOpenCradle.visible = cradleScaleX > 0.01;
+    spineOpenCradle.scale.set(Math.max(0.01, cradleScaleX), 1, 1);
 
     const shadowW = (boardW + 4.5) + openK * (boardW + 1.5);
     const shadowCx = (boardW / 2) * (1 - openK);
@@ -1444,31 +1619,54 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
       ? (lowInfo.ratio + (highInfo.ratio - lowInfo.ratio) * sm(0, 1, leafTurnCur))
       : curInfo.ratio;
 
-    if (Math.abs(targetRatio - leftRatio) > 0.002) {
+    const needRebuild = Math.abs(targetRatio - leftRatio) > 0.002
+      || Math.abs(openBlend - lastOpenBlend) > 0.0015
+      || Math.abs(leftReveal - lastLeftReveal) > 0.0015;
+    if (needRebuild) {
       leftRatio = targetRatio;
-      rebuildPageGeometry();
+      rebuildPageGeometry(openBlend, leftReveal);
     }
 
-    const showOpenPages = openK > 0.46;
-    closedBlockMesh.visible = !showOpenPages;
-    leftStackMesh.visible = showOpenPages;
-    rightStackMesh.visible = showOpenPages;
-    for (const ls of looseSheets) ls.mesh.visible = showOpenPages;
+    // 右页与右页垛全程常驻、随封面掀起自然显露并由平直渐变为拱弧，再无硬切！
+    rightStackMesh.visible = true;
+    spreadRightMesh.visible = true;
+    leftStackMesh.visible = leftReveal > 0.01;
+    for (const ls of looseSheets) {
+      ls.mesh.visible = ls.side < 0 ? (leftReveal > 0.06) : (openBlend > 0.18);
+    }
 
-    spreadLeftMesh.visible = showOpenPages;
-    spreadRightMesh.visible = showOpenPages;
-
-    if (showOpenPages && turnVisible) {
-      setMatMap(spreadLeftMat,  lowInfo.left);
-      setMatMap(spreadRightMat, highInfo.right);
-      setMatMap(turnFrontMat,   lowInfo.right);
-      setMatMap(turnBackMat,    highInfo.left);
-      turnLeafGroup.visible = leafTurnCur > 0.005 && leafTurnCur < 0.995;
-      if (turnLeafGroup.visible) {
-        updateDeformableLeaf(turnFrontGeo, turnBackGeo, leafTurnCur, { leftRatio, archMode: curArchMode });
+    const coverInMotion = openK > 0.0005 && openK < 0.9998;
+    if (coverInMotion) {
+      // 翻开/合上封面：左页由跟随封面展开的柔性扉页连续呈现，落定瞬间像素级交接给静页 spreadLeftMesh！
+      spreadLeftMesh.visible = false;
+      setMatMap(spreadRightMat, curInfo.right);
+      setMatMap(turnFrontMat,   flyleafTex);
+      setMatMap(turnBackMat,    curInfo.left);
+      turnLeafGroup.visible = true;
+      const castSh = Math.sin(Math.PI * openK) > 0.14;
+      turnFrontMesh.castShadow = turnBackMesh.castShadow = castSh;
+      updateOpeningLeaf(turnFrontGeo, turnBackGeo, openK, { leftRatio, archMode: curArchMode, openBlend });
+    } else if (openK >= 0.9998) {
+      spreadLeftMesh.visible = true;
+      if (turnVisible) {
+        setMatMap(spreadLeftMat,  lowInfo.left);
+        setMatMap(spreadRightMat, highInfo.right);
+        setMatMap(turnFrontMat,   lowInfo.right);
+        setMatMap(turnBackMat,    highInfo.left);
+        turnLeafGroup.visible = leafTurnCur > 0.005 && leafTurnCur < 0.995;
+        if (turnLeafGroup.visible) {
+          const castSh = Math.sin(Math.PI * leafTurnCur) > 0.12;
+          turnFrontMesh.castShadow = turnBackMesh.castShadow = castSh;
+          updateDeformableLeaf(turnFrontGeo, turnBackGeo, leafTurnCur, { leftRatio, archMode: curArchMode });
+        }
+      } else {
+        setMatMap(spreadLeftMat,  curInfo.left);
+        setMatMap(spreadRightMat, curInfo.right);
+        turnLeafGroup.visible = false;
       }
     } else {
-      setMatMap(spreadLeftMat,  curInfo.left);
+      // 完全合书态：右页静卧封面之下，左页与活页均收拢隐藏
+      spreadLeftMesh.visible = false;
       setMatMap(spreadRightMat, curInfo.right);
       turnLeafGroup.visible = false;
     }
@@ -1477,32 +1675,15 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
     void bookPhase;
   }
 
-  function redrawTocRight() {
-    paintTocPageCanvas(tocRightCanvas, 'right', tocHoveredCh, ch2Unlocked);
-    tocRightTex.needsUpdate = true;
+  function hitTestRightPage(raycaster) {
+    if (lastOpenK < 0.9998 || !spreadRightMesh.visible) return false;
+    return raycaster.intersectObject(spreadRightMesh, false).length > 0;
   }
 
-  function setTocHoverChapter(chNum) {
-    if (tocHoveredCh === chNum) return;
-    tocHoveredCh = chNum;
-    redrawTocRight();
-  }
-
-  function setChapter2Unlocked(unlocked) {
-    if (ch2Unlocked === unlocked) return;
-    ch2Unlocked = unlocked;
-    redrawTocRight();
-  }
-
-  function hitTestTocChapter(raycaster) {
-    if (!spreadRightMesh.visible || spreadRightMat.map !== tocRightTex) return 0;
-    const hits = raycaster.intersectObject(spreadRightMesh, false);
-    if (!hits.length || !hits[0].uv) return 0;
-    const { x: u, y: v } = hits[0].uv;
-    if (u >= TOC_CH1_UV_BOX.u0 && u <= TOC_CH1_UV_BOX.u1 && v >= TOC_CH1_UV_BOX.v0 && v <= TOC_CH1_UV_BOX.v1) return 1;
-    if (ch2Unlocked && u >= TOC_CH2_UV_BOX.u0 && u <= TOC_CH2_UV_BOX.u1 && v >= TOC_CH2_UV_BOX.v0 && v <= TOC_CH2_UV_BOX.v1) return 2;
-    return 0;
-  }
+  // 兼容旧调用点（不再需要目录按钮重绘）
+  function setTocHoverChapter() {}
+  function setChapter2Unlocked() {}
+  function hitTestTocChapter(raycaster) { return hitTestRightPage(raycaster) ? 1 : 0; }
 
   // 查询任意书页位置的高度与切线倾角（支持指定章节页垛比例！）
   function pageHeight(x, spreadKey = 'ch1') {
@@ -1544,6 +1725,7 @@ export function createHardcoverBookRig({ H, C, brookX, pathX, STAGE_AT, ch2Tex =
     setTocHoverChapter,
     setChapter2Unlocked,
     hitTestTocChapter,
+    hitTestRightPage,
     getArchMode: () => curArchMode,
   };
 }

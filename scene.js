@@ -884,13 +884,14 @@ const CHAPTER_META = {
 
 let bookPhase = 'closed';
 let activeChapter = 1;
-let currentSpread = 'toc';
-let turnState = { from: 'toc', to: 'ch1', low: 'toc', high: 'ch1', dir: 1, targetChapter: 1 };
+let prefaceChapter = 1;
+let currentSpread = 'preface1';
+let turnState = { from: 'preface1', to: 'ch1', low: 'preface1', high: 'ch1', dir: 1, targetChapter: 1 };
 let bookOpenCur = 0;
 let leafTurnCur = 0;
 let turnFoldDelay = 0;
 let closeFoldDelay = 0;
-let closingFromSpread = 'toc';
+let closingFromSpread = 'preface1';
 let worldPopupsVisible = false;
 let worldPopupsRaised = false;
 let userCameraOverride = false;
@@ -898,7 +899,7 @@ let introTimerId = null;
 
 // 跨章彩纸袋与同伴羁绊状态
 const paperPouch = { red: 2, blue: 2, kraft: 2, seed: 2 };
-let ch2Unlocked = false;
+let ch2Unlocked = true;
 let foxCompanionBond = false;
 let foxCompanionBonusGiven = false;
 let ch2FlapBonusGiven = false;
@@ -1016,20 +1017,15 @@ function updateFoxNavigationPlan() {
 
 const coverPromptEl  = document.getElementById('cover-prompt');
 const tocHintEl      = document.getElementById('toc-hint');
-const introOverlayEl = document.getElementById('chapter-intro-overlay');
+const tocHintMsgEl   = document.getElementById('toc-hint-msg');
 const topStripEl     = document.getElementById('top-strip');
 const foldTrayEl     = document.getElementById('fold-tray');
 const nextChapBtn    = document.getElementById('next-chapter-btn');
 const prevChapBtn    = document.getElementById('prev-chapter-btn');
+const switchCh2Btn   = document.getElementById('switch-ch2-btn');
 
 function clearIntroTimer() {
   if (introTimerId !== null) { clearTimeout(introTimerId); introTimerId = null; }
-}
-
-function setOverlayVisible(el, vis) {
-  el.classList.toggle('visible', vis);
-  el.setAttribute('aria-hidden', vis ? 'false' : 'true');
-  el.inert = !vis;
 }
 
 function setEdgePromptVisible(el, vis) {
@@ -1172,36 +1168,36 @@ function triggerOpenCover() {
   if (bookPhase !== 'closed') return;
   clearIntroTimer();
   bookPhase = 'opening_cover';
-  currentSpread = 'toc';
-  closingFromSpread = 'toc';
+  prefaceChapter = 1;
+  currentSpread = 'preface1';
+  closingFromSpread = 'preface1';
   userCameraOverride = false;
   setEdgePromptVisible(coverPromptEl, false);
   dom.classList.remove('hover-link');
   H.recordFlap({ size: 1.0, up: true, pan: 0, distance: 1, key: 'book_cover_open' });
 }
 
-const SPREAD_RANK = { toc: 0, ch1: 1, ch2: 2 };
+const SPREAD_RANK = { toc: 0, preface1: 0, ch1: 1, preface2: 2, ch2: 3 };
 
 function beginPageTurn(fromSpread, toSpread) {
   clearIntroTimer();
   clearPaperBursts();
   tabDragState = null;
   ptrState = null;
-  bookRig.setTocHoverChapter(0);
   dom.classList.remove('hover-link');
   setEdgePromptVisible(tocHintEl, false);
-  setOverlayVisible(introOverlayEl, false);
   setChapterChromeActive(false);
   userCameraOverride = false;
 
   const dir = SPREAD_RANK[toSpread] >= SPREAD_RANK[fromSpread] ? 1 : -1;
+  const targetChapter = (toSpread === 'ch2' || toSpread === 'preface2') ? 2 : 1;
   turnState = {
     from: fromSpread,
     to: toSpread,
     low: dir > 0 ? fromSpread : toSpread,
     high: dir > 0 ? toSpread : fromSpread,
     dir,
-    targetChapter: toSpread === 'ch2' ? 2 : 1,
+    targetChapter,
   };
 
   if (worldPopupsRaised) {
@@ -1218,40 +1214,40 @@ function beginPageTurn(fromSpread, toSpread) {
   H.recordFlap({ size: 0.85, up: dir > 0, pan: dir * 0.15, distance: 1, key: `turn_${fromSpread}_${toSpread}` });
 }
 
-function openChapterFromToc(chNum = 1) {
-  if (bookPhase !== 'toc') return;
-  if (chNum === 2 && !ch2Unlocked) return;
-  beginPageTurn('toc', chNum === 2 ? 'ch2' : 'ch1');
+// 展示当前章节序言页，约 2.6 秒后自动翻入立体故事页（也可随时轻点右页立即翻开）
+function enterPrefaceSpread(chNum, { autoTurn = true } = {}) {
+  clearIntroTimer();
+  prefaceChapter = chNum;
+  currentSpread = chNum === 2 ? 'preface2' : 'preface1';
+  bookPhase = 'preface';
+  userCameraOverride = false;
+  const m = CHAPTER_META[chNum];
+  if (tocHintMsgEl) {
+    tocHintMsgEl.textContent = `正在翻阅「${m.name}」序言，稍后自动翻开立体页…`;
+  }
+  setEdgePromptVisible(tocHintEl, true);
+  if (autoTurn) {
+    introTimerId = setTimeout(() => {
+      introTimerId = null;
+      if (bookPhase === 'preface' && prefaceChapter === chNum) {
+        advanceFromPreface();
+      }
+    }, 2600);
+  }
 }
 
-function enterChapterIntro(chNum) {
+function advanceFromPreface() {
+  if (bookPhase !== 'preface') return;
+  const fromSp = prefaceChapter === 2 ? 'preface2' : 'preface1';
+  const toSp   = prefaceChapter === 2 ? 'ch2' : 'ch1';
+  beginPageTurn(fromSp, toSp);
+}
+
+// 翻页落地瞬间直接进入立体场景并自动立起所有纸雕（零多余点击、零阻塞弹窗！）
+function enterChapterScene(chNum) {
   clearIntroTimer();
   activeChapter = chNum;
   currentSpread = CHAPTER_META[chNum].spread;
-  bookPhase = 'chapter_intro';
-  userCameraOverride = false;
-
-  const m = CHAPTER_META[chNum];
-  document.getElementById('intro-vol').textContent = m.vol;
-  document.getElementById('intro-name').textContent = m.name;
-  document.getElementById('intro-quote').textContent = m.quote;
-  setOverlayVisible(introOverlayEl, true);
-
-  // 切换到对应章节的天光基调（同时重置 target，防止扉页期间串用上一章暖光）
-  moodBlendCurrent = 0;
-  moodBlendTarget = 0;
-  H.mixMood(m.moodA, m.moodB, 0);
-
-  introTimerId = setTimeout(() => {
-    introTimerId = null;
-    if (bookPhase === 'chapter_intro') enterChapterScene();
-  }, 1900);
-}
-
-function enterChapterScene() {
-  if (bookPhase !== 'chapter_intro') return;
-  clearIntroTimer();
-  setOverlayVisible(introOverlayEl, false);
   bookPhase = 'chapter';
   userCameraOverride = false;
 
@@ -1270,6 +1266,7 @@ function enterChapterScene() {
   document.getElementById('story-kicker').textContent = m.kicker;
   document.getElementById('story-title').textContent = m.name;
   prevChapBtn.classList.toggle('hidden', activeChapter !== 2);
+  switchCh2Btn.classList.toggle('hidden', activeChapter !== 1);
 
   setAllCutoutsVisibility(true);
   worldPopupsRaised = true;
@@ -1288,23 +1285,16 @@ function enterChapterScene() {
   updateSpotRingVisuals();
 }
 
-function triggerReturnToToc() {
-  if (bookPhase !== 'chapter' && bookPhase !== 'chapter_intro') return;
-  beginPageTurn(curMeta().spread, 'toc');
-}
-
 function triggerCloseBook() {
   if (bookPhase === 'closed' || bookPhase === 'closing_book') return;
   clearIntroTimer();
   clearPaperBursts();
   tabDragState = null;
   ptrState = null;
-  bookRig.setTocHoverChapter(0);
   dom.classList.remove('hover-link');
-  closingFromSpread = bookPhase === 'toc' ? 'toc' : currentSpread;
+  closingFromSpread = bookPhase === 'preface' ? (prefaceChapter === 2 ? 'preface2' : 'preface1') : currentSpread;
   turnFoldDelay = 0;
   setEdgePromptVisible(tocHintEl, false);
-  setOverlayVisible(introOverlayEl, false);
   setChapterChromeActive(false);
   userCameraOverride = false;
   if (worldPopupsRaised) {
@@ -1328,11 +1318,9 @@ H.setCameraController((t, dt, { camera, target, lights, fitShadow, shadowAt, set
   const stepDt = Math.min(dt, 0.05);
 
   if (bookPhase === 'opening_cover') {
-    bookOpenCur = Math.min(1, bookOpenCur + stepDt * 0.88);
+    bookOpenCur = Math.min(1, bookOpenCur + stepDt * 0.72);
     if (bookOpenCur >= 1) {
-      bookPhase = 'toc';
-      currentSpread = 'toc';
-      setEdgePromptVisible(tocHintEl, true);
+      enterPrefaceSpread(1, { autoTurn: true });
     }
   } else if (bookPhase === 'turning') {
     if (turnFoldDelay > 0) {
@@ -1343,18 +1331,14 @@ H.setCameraController((t, dt, { camera, target, lights, fitShadow, shadowAt, set
     } else if (turnState.dir > 0) {
       leafTurnCur = Math.min(1, leafTurnCur + stepDt * 0.96);
       if (leafTurnCur >= 1) {
-        enterChapterIntro(turnState.targetChapter);
+        if (turnState.to === 'preface2') enterPrefaceSpread(2, { autoTurn: true });
+        else enterChapterScene(turnState.targetChapter);
       }
     } else {
       leafTurnCur = Math.max(0, leafTurnCur - stepDt * 1.02);
       if (leafTurnCur <= 0) {
-        if (turnState.to === 'toc') {
-          bookPhase = 'toc';
-          currentSpread = 'toc';
-          setEdgePromptVisible(tocHintEl, true);
-        } else {
-          enterChapterIntro(turnState.targetChapter);
-        }
+        if (turnState.to === 'preface1' || turnState.to === 'toc') enterPrefaceSpread(1, { autoTurn: true });
+        else enterChapterScene(turnState.targetChapter);
       }
     }
   } else if (bookPhase === 'closing_book') {
@@ -1362,11 +1346,11 @@ H.setCameraController((t, dt, { camera, target, lights, fitShadow, shadowAt, set
       closeFoldDelay = Math.max(0, closeFoldDelay - stepDt);
       if (closeFoldDelay === 0 && worldPopupsVisible) setAllCutoutsVisibility(false);
     } else {
-      bookOpenCur = Math.max(0, bookOpenCur - stepDt * 0.88);
+      bookOpenCur = Math.max(0, bookOpenCur - stepDt * 0.76);
       if (bookOpenCur < 0.50 && worldPopupsVisible) setAllCutoutsVisibility(false);
       if (bookOpenCur <= 0) {
         bookPhase = 'closed';
-        currentSpread = 'toc';
+        currentSpread = 'preface1';
         leafTurnCur = 0;
         setAllCutoutsVisibility(false);
         setEdgePromptVisible(coverPromptEl, true);
@@ -1380,7 +1364,8 @@ H.setCameraController((t, dt, { camera, target, lights, fitShadow, shadowAt, set
     let dst = CAM_CLOSED;
     if (bookPhase === 'opening_cover' || bookPhase === 'closing_book') {
       const kCam = sm(0.06, 1.0, bookOpenCur);
-      const openRef = closingFromSpread === 'toc' ? CAM_TOC : CAM_OPEN;
+      const isPrefClose = closingFromSpread === 'preface1' || closingFromSpread === 'preface2' || closingFromSpread === 'toc';
+      const openRef = isPrefClose ? CAM_TOC : CAM_OPEN;
       dst = {
         yaw:   CAM_CLOSED.yaw   + (openRef.yaw   - CAM_CLOSED.yaw)   * kCam,
         pitch: CAM_CLOSED.pitch + (openRef.pitch - CAM_CLOSED.pitch) * kCam,
@@ -1388,9 +1373,9 @@ H.setCameraController((t, dt, { camera, target, lights, fitShadow, shadowAt, set
         tx:    CAM_CLOSED.tx    + (openRef.tx    - CAM_CLOSED.tx)    * kCam,
         tz:    CAM_CLOSED.tz    + (openRef.tz    - CAM_CLOSED.tz)    * kCam,
       };
-    } else if (bookPhase === 'toc' || (bookPhase === 'turning' && turnState.to === 'toc')) {
+    } else if (bookPhase === 'preface' || (bookPhase === 'turning' && (turnState.to === 'preface1' || turnState.to === 'preface2'))) {
       dst = CAM_TOC;
-    } else if (bookPhase === 'turning' || bookPhase === 'chapter_intro' || bookPhase === 'chapter') {
+    } else if (bookPhase === 'turning' || bookPhase === 'chapter') {
       dst = CAM_OPEN;
     }
     Object.assign(camGoal, dst);
@@ -1479,11 +1464,9 @@ window.addEventListener('pointermove', (e) => {
   }
 
   if (!ptrState && e.target === dom) {
-    if (bookPhase === 'toc') {
+    if (bookPhase === 'preface') {
       setRayFromEvent(e);
-      const hitCh = bookRig.hitTestTocChapter(raycaster);
-      bookRig.setTocHoverChapter(hitCh);
-      dom.classList.toggle('hover-link', hitCh > 0);
+      dom.classList.toggle('hover-link', bookRig.hitTestRightPage(raycaster));
       return;
     }
     if (bookPhase === 'closed') {
@@ -1506,7 +1489,7 @@ window.addEventListener('pointermove', (e) => {
   const dx = e.clientX - ptrState.x, dy = e.clientY - ptrState.y;
   ptrState.x = e.clientX; ptrState.y = e.clientY;
   ptrState.moved += Math.abs(dx) + Math.abs(dy);
-  if (bookPhase !== 'chapter' && bookPhase !== 'toc' && bookPhase !== 'closed') return;
+  if (bookPhase !== 'chapter' && bookPhase !== 'preface' && bookPhase !== 'closed') return;
   if (ptrState.moved > 4) userCameraOverride = true;
   if (ptrState.pan) {
     const yawR = camCur.yaw * DEG, scale = camCur.dist * 0.0014;
@@ -1546,9 +1529,8 @@ window.addEventListener('pointerup', (e) => {
     return;
   }
 
-  if (bookPhase === 'toc') {
-    const hitCh = bookRig.hitTestTocChapter(raycaster);
-    if (hitCh > 0) openChapterFromToc(hitCh);
+  if (bookPhase === 'preface') {
+    if (bookRig.hitTestRightPage(raycaster)) advanceFromPreface();
     return;
   }
 
@@ -1640,7 +1622,7 @@ window.addEventListener('pointerup', (e) => {
 });
 
 dom.addEventListener('wheel', (e) => {
-  if (bookPhase !== 'chapter' && bookPhase !== 'toc' && bookPhase !== 'closed') return;
+  if (bookPhase !== 'chapter' && bookPhase !== 'preface' && bookPhase !== 'closed') return;
   e.preventDefault();
   userCameraOverride = true;
   camGoal.dist = THREE.MathUtils.clamp(camGoal.dist * Math.exp(e.deltaY * 0.001), 24, 110);
@@ -1648,7 +1630,7 @@ dom.addEventListener('wheel', (e) => {
 
 dom.addEventListener('dblclick', () => {
   if (bookPhase === 'chapter') { userCameraOverride = true; Object.assign(camGoal, CAM_OPEN); }
-  else if (bookPhase === 'toc') { userCameraOverride = true; Object.assign(camGoal, CAM_TOC); }
+  else if (bookPhase === 'preface') { userCameraOverride = true; Object.assign(camGoal, CAM_TOC); }
   else if (bookPhase === 'closed') { userCameraOverride = true; Object.assign(camGoal, CAM_CLOSED); }
 });
 
@@ -1662,8 +1644,8 @@ window.addEventListener('blur', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && bookPhase === 'toc' && document.activeElement === document.body) {
-    openChapterFromToc();
+  if (e.key === 'Enter' && bookPhase === 'preface' && document.activeElement === document.body) {
+    advanceFromPreface();
   }
 });
 
@@ -1877,7 +1859,7 @@ function recomputeSceneState(latestText = null) {
         H.fold(clearingHintBubble, showClearingHint, 0);
       }
       if (bridgeRepairHandle) { bridgeRepairHandle.group.visible = anyRepair; H.fold(bridgeRepairHandle, anyRepair, 0.15); }
-      nextChapBtn.classList.toggle('hidden', !ch2Unlocked);
+      nextChapBtn.classList.toggle('hidden', !bothNow);
     }
 
     goal1El.textContent = anyBridge ? '✓ 已渡断桥' : '渡过断桥（溪面放船 / 空地小屋）';
@@ -2501,15 +2483,17 @@ function renderTrayUI() {
 
 // 绑定事件
 document.getElementById('open-book-btn').onclick = () => triggerOpenCover();
+document.getElementById('preface-skip-btn').onclick = () => advanceFromPreface();
 document.getElementById('toc-close-btn').onclick = () => triggerCloseBook();
 
-const introCard = document.getElementById('chapter-intro-card');
-introCard.onclick = () => enterChapterScene();
-introCard.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterChapterScene(); } };
-
 nextChapBtn.onclick = () => {
-  if (bookPhase === 'chapter' && activeChapter === 1 && ch2Unlocked) {
-    beginPageTurn('ch1', 'ch2');
+  if (bookPhase === 'chapter' && activeChapter === 1) {
+    beginPageTurn('ch1', 'preface2');
+  }
+};
+switchCh2Btn.onclick = () => {
+  if (bookPhase === 'chapter' && activeChapter === 1) {
+    beginPageTurn('ch1', 'preface2');
   }
 };
 prevChapBtn.onclick = () => {
@@ -2518,7 +2502,6 @@ prevChapBtn.onclick = () => {
   }
 };
 
-document.getElementById('back-toc-btn').onclick = () => triggerReturnToToc();
 document.getElementById('toggle-world-btn').onclick = () => triggerCloseBook();
 document.getElementById('reset-cam-btn').onclick = () => { userCameraOverride = true; Object.assign(camGoal, CAM_OPEN); };
 document.getElementById('confirm-btn').onclick = () => confirmPlacement();
@@ -2535,7 +2518,6 @@ document.getElementById('music-btn').onclick = () => {
 initTrayButtons();
 setEdgePromptVisible(coverPromptEl, true);
 setEdgePromptVisible(tocHintEl, false);
-setOverlayVisible(introOverlayEl, false);
 setChapterChromeActive(false);
 setAllCutoutsVisibility(false);
 syncBookState();
@@ -2547,23 +2529,22 @@ ch2OvenLamp = H.lampLights?.[ch2OvenLampIdx] || null;
 for (const spec of sceneLanternSpecs) spec.light = H.lampLights?.[spec.idx] || null;
 recomputeSceneState();
 
-// 支持 ?phase=closed|toc|turn|chapter|ch2 快速预览验证
+// 支持 ?phase=closed|toc|preface1|preface2|turn|chapter|ch2 快速预览验证
 const reqPhase = Q.get('phase');
 const reqCam   = Q.get('cam');
 if (reqPhase) {
-  if (reqPhase === 'toc') {
-    bookPhase = 'toc';
-    currentSpread = 'toc';
+  if (reqPhase === 'toc' || reqPhase === 'preface1' || reqPhase === 'preface2') {
+    const pCh = reqPhase === 'preface2' ? 2 : 1;
     bookOpenCur = 1;
     leafTurnCur = 0;
     setEdgePromptVisible(coverPromptEl, false);
-    setEdgePromptVisible(tocHintEl, true);
+    enterPrefaceSpread(pCh, { autoTurn: false });
     Object.assign(camGoal, CAM_TOC);
     Object.assign(camCur, CAM_TOC);
   } else if (reqPhase === 'turn') {
     bookPhase = 'turning';
-    currentSpread = 'toc';
-    turnState = { from: 'toc', to: 'ch1', low: 'toc', high: 'ch1', dir: 1, targetChapter: 1 };
+    currentSpread = 'preface1';
+    turnState = { from: 'preface1', to: 'ch1', low: 'preface1', high: 'ch1', dir: 1, targetChapter: 1 };
     bookOpenCur = 1;
     freezeTurnAt = Math.min(0.95, Math.max(0.05, Number(Q.get('turn') || 0.45)));
     leafTurnCur = freezeTurnAt;
@@ -2574,7 +2555,6 @@ if (reqPhase) {
   } else if (reqPhase === 'chapter' || reqPhase === 'ch2') {
     activeChapter = reqPhase === 'ch2' ? 2 : 1;
     currentSpread = CHAPTER_META[activeChapter].spread;
-    if (activeChapter === 2) { ch2Unlocked = true; bookRig.setChapter2Unlocked(true); }
     bookPhase = 'chapter';
     bookOpenCur = 1;
     leafTurnCur = 1;
@@ -2584,6 +2564,7 @@ if (reqPhase) {
     document.getElementById('story-kicker').textContent = curMeta().kicker;
     document.getElementById('story-title').textContent = curMeta().name;
     prevChapBtn.classList.toggle('hidden', activeChapter !== 2);
+    switchCh2Btn.classList.toggle('hidden', activeChapter !== 1);
     setAllCutoutsVisibility(true);
     worldPopupsRaised = true;
     setChapterChromeActive(true);
